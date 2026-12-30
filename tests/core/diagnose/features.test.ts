@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SlotNumber, SlotReading, StationReading } from "../../../core/types";
 import { extractFeatures } from "../../../core/diagnose";
+import { supersededChecks } from "../../../core/diagnose/features";
 import { NOW, NO_VALUES, STALE_STATION, station } from "./helpers";
 
 function values(
@@ -40,6 +41,20 @@ describe("extractFeatures", () => {
     expect(values(reading)).toEqual({ link: "down" });
     const edge = station({}, { lastSeen: NOW - 30_000 }, { lastSeen: NOW - 30_000 });
     expect(values(edge)).toHaveProperty("link", "ok");
+  });
+
+  it("calls the link down when every value is missing, even if it was just seen", () => {
+    const nothing = { supplyVoltage: null, supplyPresent: null, networkUp: null };
+    const reading = station({}, nothing, NO_VALUES);
+    expect(values(reading)).toEqual({ link: "down" });
+    expect(values(reading, [1, 2, 3, 4])).toEqual({ link: "down" });
+    // The router check must stay worth asking.
+    const seen = extractFeatures({ reading, affectedSlots: [3] }).map((f) => f.observation);
+    expect(supersededChecks(seen).has("check_router_light")).toBe(false);
+    // Any one fresh value means readings are arriving; an old one does not.
+    expect(values(station({ 5: { current: 12 } }, nothing, NO_VALUES))).toHaveProperty("link", "ok");
+    const old = station({ 5: { current: 12, lastSeen: NOW - 30_001 } }, nothing, NO_VALUES);
+    expect(values(old)).toEqual({ link: "down" });
   });
 
   it("treats null and non-finite numbers as unknown, never as zero", () => {
