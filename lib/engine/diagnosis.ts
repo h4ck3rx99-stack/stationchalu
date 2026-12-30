@@ -46,7 +46,6 @@ const DIAGNOSIS_WINDOW_MS = 180_000;
  * goes in, and the last minute before the answer, so the middle of a longer
  * wait is left out.
  */
-const LONGEST_WAIT_READ_MS = 30 * 60_000;
 const WAIT_EDGE_MS = 5 * 60_000;
 
 /** The approved check that is also the partner's fix for a cause. */
@@ -134,7 +133,7 @@ async function diagnosisHistory(world: World, view: CaseView): Promise<readonly 
   swapAsks(world, view).forEach(({ askedAt, answeredAt }, index) => {
     const from = askedAt - (index === 0 ? DIAGNOSIS_WINDOW_MS : 30_000);
     const to = answeredAt ?? world.now;
-    if (to - askedAt <= LONGEST_WAIT_READ_MS) spans.push([from, to]);
+    if (to - askedAt <= 2 * WAIT_EDGE_MS) spans.push([from, to]);
     else spans.push([from, askedAt + WAIT_EDGE_MS], [to - WAIT_EDGE_MS, to]);
   });
   const byTime = new Map<number, StationReading>();
