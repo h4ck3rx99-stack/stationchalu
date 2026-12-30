@@ -44,6 +44,13 @@ export type CommandBody =
   | { readonly type: "assign_technician"; readonly technicianId: string; readonly jobCardId: string }
   | { readonly type: "partner_says_fixed"; readonly slot: SlotNumber | null; readonly note: string | null }
   | { readonly type: "power_returned" }
+  /** The system sends a technician instead of waiting for the partner's fix or for power. */
+  | { readonly type: "send_technician"; readonly reason: string }
+  /**
+   * The system starts the gate because of what it saw, not because anyone said
+   * it is fixed. Never in a case that had a hazard: that needs sign-off.
+   */
+  | { readonly type: "start_verification"; readonly reason: string }
   /** `causeId` is what the technician found, if they said. */
   | {
       readonly type: "technician_sign_off";
@@ -104,6 +111,9 @@ function sameProblem(a: readonly SlotNumber[], b: readonly SlotNumber[]): boolea
 
 /** States in which someone may say the repair is done. */
 const BEING_FIXED: readonly CaseState[] = ["PARTNER_FIX", "WAITING_POWER", "TECHNICIAN"];
+
+/** States that a technician can be sent from, besides after a hazard. */
+const BEFORE_TECHNICIAN: readonly CaseState[] = ["DIAGNOSING", "PARTNER_FIX", "WAITING_POWER"];
 
 /** Commands that still work while the hazard question is open. */
 const DURING_QUESTION: readonly CommandType[] = [
@@ -186,7 +196,7 @@ export function transition(view: CaseView, command: Command): TransitionResult {
 
     case "request_technician": {
       const asked: NewEvent = { ...base, type: "technician_requested", actor: "partner", requestedBy: "partner" };
-      if (state !== "DIAGNOSING" || view.hazardStatus === "asking") return accept([asked]);
+      if (!BEFORE_TECHNICIAN.includes(state) || view.hazardStatus === "asking") return accept([asked]);
       return accept([asked, move(state, "TECHNICIAN", "The partner asked for a technician.")]);
     }
 
@@ -209,6 +219,15 @@ export function transition(view: CaseView, command: Command): TransitionResult {
     case "power_returned":
       if (state !== "WAITING_POWER") return wrongState();
       return accept([move(state, "VERIFYING", "Power is back. Checking the readings.")]);
+
+    case "send_technician":
+      if (state !== "PARTNER_FIX" && state !== "WAITING_POWER") return wrongState();
+      return accept([move(state, "TECHNICIAN", command.reason)]);
+
+    case "start_verification":
+      if (!BEING_FIXED.includes(state)) return wrongState();
+      if (view.hadHazard) return refuse("not_allowed", "This case had a hazard, so a technician must sign off first.");
+      return accept([move(state, "VERIFYING", command.reason)]);
 
     case "technician_sign_off": {
       if (state !== "TECHNICIAN" && state !== "HAZARD") return wrongState();

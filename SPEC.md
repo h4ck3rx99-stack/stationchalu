@@ -153,7 +153,8 @@ If it fails: say which condition failed, lower the belief in the last cause, and
 
 ### Case states
 `REPORTED → DIAGNOSING → PARTNER_FIX | WAITING_POWER | TECHNICIAN → VERIFYING → CLOSED`
-`HAZARD` is reachable from every open state. `HAZARD → VERIFYING` only after technician sign-off. `VERIFYING` can return to `DIAGNOSING`. `CLOSED` can only become `REOPENED`, and `REOPENED → DIAGNOSING`.
+`PARTNER_FIX → TECHNICIAN` and `WAITING_POWER → TECHNICIAN` when the partner asks for one or the case needs one. The system may start verification by itself, with its own reason in the log, when fresh readings show no fault on any slot to verify; a case that ever had a hazard needs technician sign-off first. Only the gate closes.
+`HAZARD` is reachable from every open state. `HAZARD → VERIFYING` only after technician sign-off, which is refused while a slot is still over a hazard limit and not cooling. `VERIFYING` can return to `DIAGNOSING`. `CLOSED` can only become `REOPENED`, and `REOPENED → DIAGNOSING`.
 
 ## 6. Screens
 

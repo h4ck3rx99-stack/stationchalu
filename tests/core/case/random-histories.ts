@@ -131,6 +131,8 @@ export function play(run: number, live: LiveCheck = "one random step"): Played {
       { type: "partner_says_fixed", slot, note: "done" },
       { type: "power_returned" },
       { type: "request_technician" },
+      { type: "send_technician", reason: "The fix is not safe to try." },
+      { type: "start_verification", reason: "Readings look normal again." },
       { type: "assign_technician", technicianId: "t", jobCardId: "j" },
       { type: "technician_sign_off", technicianId: "t", note: null },
       { type: "report_hazard", trigger: "smoke", source: "report", slot: pick([null, ...SLOT_NUMBERS]) },

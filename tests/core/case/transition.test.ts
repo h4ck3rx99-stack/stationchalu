@@ -44,6 +44,8 @@ const COMMANDS: Record<CommandType, CommandBody> = {
   assign_technician: { type: "assign_technician", technicianId: "tech-1", jobCardId: "job-2" },
   partner_says_fixed: { type: "partner_says_fixed", slot: 3, note: null },
   power_returned: { type: "power_returned" },
+  send_technician: { type: "send_technician", reason: "The fix is not safe to try." },
+  start_verification: { type: "start_verification", reason: "Readings look normal again." },
   technician_sign_off: { type: "technician_sign_off", technicianId: "tech-1", note: null },
   report_hazard: { type: "report_hazard", trigger: "smoke", source: "report", slot: 3 },
   ask_hazard_question: { type: "ask_hazard_question" },
@@ -58,9 +60,9 @@ const COMMAND_TYPES = Object.keys(COMMANDS) as CommandType[];
 const EXPECTED: Record<CaseState, Partial<Record<CommandType, CaseState>>> = {
   REPORTED: { start_diagnosis: "DIAGNOSING", request_technician: "REPORTED", report_hazard: "HAZARD", ask_hazard_question: "REPORTED" },
   DIAGNOSING: { request_check: "DIAGNOSING", act: "TECHNICIAN", request_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "DIAGNOSING" },
-  PARTNER_FIX: { request_technician: "PARTNER_FIX", partner_says_fixed: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "PARTNER_FIX" },
-  WAITING_POWER: { request_technician: "WAITING_POWER", partner_says_fixed: "VERIFYING", power_returned: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "WAITING_POWER" },
-  TECHNICIAN: { request_technician: "TECHNICIAN", assign_technician: "TECHNICIAN", partner_says_fixed: "VERIFYING", technician_sign_off: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "TECHNICIAN" },
+  PARTNER_FIX: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "PARTNER_FIX" },
+  WAITING_POWER: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", power_returned: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "WAITING_POWER" },
+  TECHNICIAN: { start_verification: "VERIFYING", request_technician: "TECHNICIAN", assign_technician: "TECHNICIAN", partner_says_fixed: "VERIFYING", technician_sign_off: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "TECHNICIAN" },
   VERIFYING: { request_technician: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "VERIFYING", run_gate: "VERIFYING" },
   HAZARD: { request_technician: "HAZARD", assign_technician: "HAZARD", technician_sign_off: "VERIFYING", report_hazard: "HAZARD" },
   CLOSED: { reopen: "REOPENED" },
@@ -163,6 +165,48 @@ describe("hazards", () => {
     const s = inState("REPORTED");
     s.do(COMMANDS.report_hazard);
     expect(s.try(COMMANDS.technician_sign_off).ok).toBe(false);
+  });
+});
+
+describe("verification that the system starts", () => {
+  it("is logged as the system's own, with its reason, and never as something the partner said", () => {
+    const s = inState("TECHNICIAN");
+    s.do({ type: "start_verification", reason: "Readings look normal again." });
+    expect(s.events.at(-1)).toMatchObject({ type: "case_state_changed", actor: "system", to: "VERIFYING", reason: "Readings look normal again." });
+    expect(s.events.some((event) => event.type === "partner_says_fixed")).toBe(false);
+    expect(s.view().actingCause).toBe("C4");
+    // It only starts the gate. Closing still takes the 3 minutes.
+    s.wait(MINUTE).gate();
+    expect(s.view().state).toBe("VERIFYING");
+    s.wait(2 * MINUTE).gate();
+    expect(s.view().state).toBe("CLOSED");
+  });
+
+  it("is refused once the case had a hazard, also after sign-off", () => {
+    const s = inState("HAZARD");
+    s.inject("C4", 3);
+    s.do({ type: "technician_sign_off", technicianId: "tech-1", note: null });
+    s.wait(3 * MINUTE).gate();
+    s.do({ type: "act", causeId: "C4", route: "TECHNICIAN" });
+    expect(s.view()).toMatchObject({ state: "TECHNICIAN", hadHazard: true });
+    expect(s.try({ type: "start_verification", reason: "x" })).toMatchObject({ ok: false, code: "not_allowed" });
+    s.do({ type: "assign_technician", technicianId: "tech-1", jobCardId: "job-2" });
+    expect(s.try({ type: "technician_sign_off", technicianId: "tech-1", note: null }).ok).toBe(true);
+  });
+
+  it("a hazard question answered No is not a hazard", () => {
+    const s = inState("TECHNICIAN");
+    s.do({ type: "ask_hazard_question" });
+    expect(s.try({ type: "start_verification", reason: "x" })).toMatchObject({ ok: false, code: "hazard_open" });
+    s.do({ type: "answer_hazard_question", answer: "no" });
+    expect(s.view().hadHazard).toBe(false);
+    expect(s.try({ type: "start_verification", reason: "x" }).ok).toBe(true);
+  });
+
+  it("asking for a technician blames no cause and starts no new round", () => {
+    const s = inState("PARTNER_FIX");
+    s.do({ type: "request_technician" });
+    expect(s.view()).toMatchObject({ state: "TECHNICIAN", round: 1, failedFixes: [], rejected: [] });
   });
 });
 

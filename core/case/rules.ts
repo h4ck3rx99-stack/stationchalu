@@ -7,8 +7,8 @@ import { CAUSE_IDS, type CaseState, type CauseId, type NonClosedCaseState, type 
 export const ALLOWED_MOVES: Readonly<Record<CaseState, readonly NonClosedCaseState[]>> = {
   REPORTED: ["DIAGNOSING", "HAZARD"],
   DIAGNOSING: ["PARTNER_FIX", "WAITING_POWER", "TECHNICIAN", "HAZARD"],
-  PARTNER_FIX: ["VERIFYING", "HAZARD"],
-  WAITING_POWER: ["VERIFYING", "HAZARD"],
+  PARTNER_FIX: ["VERIFYING", "TECHNICIAN", "HAZARD"],
+  WAITING_POWER: ["VERIFYING", "TECHNICIAN", "HAZARD"],
   TECHNICIAN: ["VERIFYING", "HAZARD"],
   VERIFYING: ["DIAGNOSING", "HAZARD"],
   HAZARD: ["VERIFYING"],
