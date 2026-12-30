@@ -1,0 +1,213 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CAUSE_IDS } from "../../core/types";
+import type { Db } from "../../lib/db";
+import type { AppState } from "../../lib/engine";
+import { Browser, MINUTE, SECOND, followTheScreens, later, startServer, stopServer, theCase } from "./helpers";
+
+let db: Db;
+beforeAll(async () => {
+  db = await startServer();
+});
+afterAll(() => stopServer(db));
+
+const opened = async (): Promise<Browser> => {
+  const b = new Browser();
+  await b.state();
+  return b;
+};
+
+describe("every cause, from fault to closed, doing only what the screens say", () => {
+  it.each(CAUSE_IDS)("%s", async (causeId) => {
+    const wide = ["C1", "C2", "C3", "C10"].includes(causeId);
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId, ...(wide ? {} : { slot: 3 }) });
+    // Heat and silence take a while to show.
+    const state = await b.watch(3 * MINUTE, (each) => each.cases.length > 0);
+    expect(state.cases).toHaveLength(1);
+    const path = await followTheScreens(b);
+    expect(path.at(-1)).toBe("CLOSED");
+    expect(path.includes("WAITING_POWER")).toBe(causeId === "C1");
+    expect(path.includes("HAZARD")).toBe(causeId === "C9");
+    if (causeId === "C1") expect((await b.state()).jobCards).toEqual([]);
+  });
+});
+
+describe("hazards", () => {
+  const askWith = async (text: string): Promise<[Browser, AppState]> => {
+    const b = await opened();
+    return [b, await b.do({ type: "report", text, slot: 3 })];
+  };
+
+  it("a clear report skips everything, blocks the station, sends a technician and reroutes", async () => {
+    const [b, state] = await askWith("slot 3 se dhuan nikal raha hai");
+    expect(theCase(state)).toMatchObject({ state: "HAZARD", hazard: { status: "active" }, currentCheck: null, paused: true });
+    expect(state.station.status).toBe("blocked");
+    expect(state.jobCards).toMatchObject([{ status: "en_route", hazardActive: true }]);
+    expect(state.drivers.every((each) => each.status === "rerouted")).toBe(true);
+    expect(state.hazardTexts.emergencyNumber).toBe("112");
+
+    // Only the technician, and only once here, can end it. Then the gate still decides.
+    for (const type of ["say_fixed", "sign_off"]) expect(await b.send({ type })).toMatchObject({ ok: false });
+    expect(await b.send({ type: "place_battery", slot: 3 })).toMatchObject({ ok: false, error: { code: "hazard_open" } });
+    await b.do({ type: "technician_arrive" });
+    const signed = await b.do({ type: "sign_off", note: "Checked and safe" });
+    expect(theCase(signed)).toMatchObject({ state: "VERIFYING", hazard: { status: "signed_off" } });
+    expect(theCase(await b.watch(4 * MINUTE)).state).toBe("CLOSED");
+  });
+
+  it("an unclear report asks the stored question; No continues", async () => {
+    const [b, state] = await askWith("batti jal rahi hai par charge nahi ho raha");
+    expect(theCase(state)).toMatchObject({ hazard: { status: "asking" }, currentCheck: null, paused: true });
+    expect(theCase(state).hazard.deadlineServerTime).toBe(Date.now() + 30 * SECOND);
+    expect(state.hazardTexts.items).toHaveLength(7);
+    const next = await b.do({ type: "answer_hazard_question", answer: "no" });
+    expect(theCase(next)).toMatchObject({ state: "DIAGNOSING", hazard: { status: "none" }, paused: false });
+  });
+
+  it.each(["yes", "not_sure", "burning_smell", "swollen_or_hot"])("the answer %s is a hazard", async (answer) => {
+    const [b] = await askWith("no burning smell but not charging");
+    const state = await b.do({ type: "answer_hazard_question", answer });
+    expect(theCase(state)).toMatchObject({ state: "HAZARD", hazard: { status: "active" } });
+    if (answer === "burning_smell") expect(theCase(state).timeline.some((each) => each.text === "Hazard: burning_smell.")).toBe(true);
+  });
+
+  it("gives 30 real seconds at speed 60, locks the speed, and then counts as a hazard", async () => {
+    const b = await opened();
+    await b.do({ type: "set_speed", speed: 60 });
+    later(SECOND);
+    const asked = await b.do({ type: "report", text: "batti jal rahi hai", slot: 3 });
+    expect(asked.clock.speedLocked).toBe(true);
+    expect(await b.send({ type: "set_speed", speed: 1 })).toMatchObject({ ok: false, error: { code: "hazard_open" } });
+    later(29 * SECOND);
+    expect(theCase(await b.state()).hazard.status).toBe("asking");
+    later(1_001);
+    const late = await b.send({ type: "answer_hazard_question", answer: "no" });
+    expect(late.ok).toBe(false);
+    expect(theCase(late.state)).toMatchObject({ state: "HAZARD", hazard: { status: "active" } });
+  });
+
+  it("hazard words in the text of an answer count too", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    const check = theCase(await b.state()).currentCheck;
+    const state = await b.do({ type: "answer_check", checkId: check?.id, answer: "not_sure", detail: "there is smoke coming out" });
+    expect(theCase(state).state).toBe("HAZARD");
+  });
+
+  it("a hot battery is a hazard with no report, and again if it stays hot after sign-off", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C9", slot: 5 });
+    const hot = await b.watch(3 * MINUTE, (each) => each.cases.some((one) => one.state === "HAZARD"));
+    expect(theCase(hot)).toMatchObject({ state: "HAZARD", affectedSlots: [5] });
+    expect(await b.send({ type: "place_battery", slot: 5 })).toMatchObject({ ok: false, error: { code: "too_hot" } });
+    await b.do({ type: "technician_arrive" });
+    const signed = await b.do({ type: "sign_off" });
+    expect(theCase(signed).state).toBe("VERIFYING");
+    // Nothing was repaired: it is still hot after the time to cool.
+    const again = await b.watch(4 * MINUTE, (each) => theCase(each).state === "HAZARD");
+    expect(theCase(again).state).toBe("HAZARD");
+    expect(again.jobCards.map((each) => each.status)).toEqual(["done", "en_route"]);
+  });
+
+  it("stops the checks of every other case at the station, and tells them why they cannot close", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    await b.do({ type: "request_technician" });
+    await b.do({ type: "say_fixed" });
+    await b.do({ type: "inject_fault", causeId: "C6", slot: 5 });
+    const state = await b.do({ type: "report", text: "smoke from slot 5" });
+    expect(theCase(state, "case-2").state).toBe("HAZARD");
+    const first = theCase(state);
+    expect(first).toMatchObject({ state: "VERIFYING", paused: true, checklist: { outcome: "refused", conditions: null } });
+    expect(first.checklist?.refusal).toContain("case-2");
+    expect(first.checklist?.actions[0].action).toBe("sign_off_hazard");
+  });
+});
+
+describe("rules of a case", () => {
+  it("waits for power after a power cut, then checks every slot", async () => {
+    const b = await opened();
+    let state = await b.do({ type: "inject_fault", causeId: "C1" });
+    for (let i = 0; i < 4 && theCase(state).currentCheck !== null; i += 1) {
+      const id = theCase(state).currentCheck?.id;
+      state = await b.do({ type: "answer_check", checkId: id, answer: id === "check_neighbour_power" ? "no" : "not_sure" });
+    }
+    expect(theCase(state)).toMatchObject({ state: "WAITING_POWER", slotsToVerify: [1, 2, 3, 4, 5, 6, 7, 8] });
+    expect(state.jobCards).toEqual([]);
+    expect(theCase(await b.watch(MINUTE)).state).toBe("WAITING_POWER");
+    state = await b.do({ type: "repair", faultId: "fault-1" });
+    expect(theCase(state).state).toBe("VERIFYING");
+    // Slot 8 holds a full battery, which proves nothing.
+    state = await b.watch(4 * MINUTE);
+    expect(theCase(state).checklist).toMatchObject({ outcome: "needs_action", actions: [{ slot: 8, action: "replace_full_battery" }] });
+    await b.do({ type: "place_battery", slot: 8 });
+    expect(theCase(await b.watch(4 * MINUTE)).state).toBe("CLOSED");
+  });
+
+  it("asks at most 6 checks, then sends a technician", async () => {
+    const b = await opened();
+    // Nothing is wrong, so "not sure" to everything never gets anywhere.
+    let state = await b.do({ type: "report", text: "kuch theek nahi hai" });
+    let asked = 0;
+    while (theCase(state).currentCheck !== null) {
+      asked += 1;
+      expect(asked).toBeLessThanOrEqual(6);
+      state = await b.do({ type: "answer_check", checkId: theCase(state).currentCheck?.id, answer: "not_sure" });
+    }
+    expect(theCase(state).checksThisRound).toBeLessThanOrEqual(4);
+    expect(["TECHNICIAN", "PARTNER_FIX"]).toContain(theCase(state).state);
+    expect(state.jobCards).toHaveLength(theCase(state).state === "TECHNICIAN" ? 1 : 0);
+  });
+
+  it("reopens the same case if the slot fails again within 24 hours, and not after", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    await followTheScreens(b);
+    later(60 * MINUTE);
+    // Slot 3 has been charging for an hour, so its battery is not full yet.
+    let state = await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    expect(state.cases).toHaveLength(1);
+    expect(theCase(state)).toMatchObject({ state: "DIAGNOSING", round: 2 });
+    expect(theCase(state).timeline.some((each) => each.text === "The same slot failed again.")).toBe(true);
+    // Answers from the first time are not used again: the ranking starts from the readings.
+    expect(theCase(state).ranking[0].probability).toBeLessThan(0.75);
+    await followTheScreens(b);
+    later(24 * 60 * MINUTE + SECOND);
+    state = await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    expect(state.cases.map((each) => each.id)).toEqual(["case-2", "case-1"]);
+  });
+
+  it("a report with no slot is about what the sensors show, or else about the whole station", async () => {
+    const b = await opened();
+    const state = await b.do({ type: "report", text: "charging nahi ho rahi" });
+    expect(theCase(state).slotsToVerify).toHaveLength(8);
+    const c = await opened();
+    expect(theCase(await c.do({ type: "report", text: "स्लॉट ५ चार्ज नहीं कर रहा" })).affectedSlots).toEqual([5]);
+  });
+
+  it("reservations run out once, and the driver is not promised twice", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    expect((await b.do({ type: "request_technician" })).drivers.map((each) => each.status)).toEqual(["rerouted", "rerouted"]);
+    later(60 * MINUTE);
+    const state = await b.state();
+    expect(state.drivers.map((each) => each.status)).toEqual(["expired", "expired"]);
+    const { used } = state.events;
+    later(60 * MINUTE);
+    expect((await b.state()).events.used).toBe(used);
+  });
+
+  it("a bad fault is refused before it can break the log", async () => {
+    const b = await opened();
+    for (const causeId of ["C0", "C4", "C5", "C6", "C7", "C8", "C9"]) {
+      expect(await b.send({ type: "inject_fault", causeId })).toMatchObject({ ok: false, error: { code: "slot_needed" } });
+    }
+    await b.do({ type: "place_battery", slot: 1, fromSlot: 2 });
+    expect(await b.send({ type: "inject_fault", causeId: "C7", slot: 2 })).toMatchObject({ ok: false, error: { code: "no_battery" } });
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 2 });
+    expect(await b.send({ type: "inject_fault", causeId: "C4", slot: 2 })).toMatchObject({ ok: false, error: { code: "already_broken" } });
+    expect(await b.send({ type: "repair", faultId: "nope" })).toMatchObject({ ok: false });
+    const state = await b.do({ type: "inject_fault", causeId: "C4", slot: 6 });
+    expect(new Set(state.simulator.faults.map((each) => each.faultId)).size).toBe(2);
+  });
+});
