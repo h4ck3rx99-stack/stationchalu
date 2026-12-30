@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SlotNumber, SlotReading, StationReading } from "../../../core/types";
 import { extractFeatures } from "../../../core/diagnose";
-import { supersededChecks } from "../../../core/diagnose/features";
+import { RECENT_WINDOW_MS, supersededChecks } from "../../../core/diagnose/features";
 import { NOW, NO_VALUES, STALE_STATION, station } from "./helpers";
 
 function values(
@@ -79,6 +79,18 @@ describe("extractFeatures", () => {
   it("notices supply that was out of range earlier in the window", () => {
     const past = station({}, { readAt: NOW - 20_000, lastSeen: NOW - 20_000, supplyVoltage: 180 });
     expect(values(station(), [3], [past])).toHaveProperty("supply", "out_of_range");
+  });
+
+  it("forgets a supply dip and current changes older than the recent window", () => {
+    const dip = (age: number) =>
+      station({}, { readAt: NOW - age, lastSeen: NOW - age, supplyVoltage: 180 }, { lastSeen: NOW - age });
+    expect(values(station(), [3], [dip(RECENT_WINDOW_MS)])).toHaveProperty("supply", "out_of_range");
+    expect(values(station(), [3], [dip(RECENT_WINDOW_MS + 1)])).toHaveProperty("supply", "in_range");
+
+    const flapping = currents([12, 0, 12, 0]);
+    const later = NOW + RECENT_WINDOW_MS;
+    const now = station({ 3: { current: 0 } }, { readAt: later, lastSeen: later }, { lastSeen: later });
+    expect(values(now, [3], flapping)).toHaveProperty("current", "none");
   });
 
   it("does not count the effects of a lost supply as separate facts", () => {

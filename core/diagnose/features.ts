@@ -40,6 +40,12 @@ export const BATTERY_ZERO_BELOW_V = 5;
 export const BATTERY_VERY_LOW_BELOW_V = 40;
 /** Our assumption: this many slots or more points to a shared cause. */
 export const MANY_SLOTS = 4;
+/**
+ * Our assumption: only the last 3 simulated minutes of history count. The gate
+ * accepts a supply that has been good for that long, so an older dip should
+ * not count against it here either.
+ */
+export const RECENT_WINDOW_MS = 180_000;
 /** On-off changes needed before we call the current intermittent. */
 export const INTERMITTENT_CHANGES = 2;
 
@@ -53,7 +59,10 @@ export interface Feature {
 
 export interface FeatureInput {
   readonly reading: StationReading | null;
-  /** Recent readings, any order. Used for unstable supply and on-off current. */
+  /**
+   * Past readings, any order. Used for unstable supply and on-off current.
+   * Readings older than RECENT_WINDOW_MS are ignored.
+   */
   readonly history?: readonly StationReading[];
   readonly affectedSlots: readonly SlotNumber[];
 }
@@ -112,10 +121,13 @@ function supplyState(reading: StationReading): SupplyState | null {
     : "in_range";
 }
 
-/** History up to and including the current reading, oldest first, one per time. */
+/** Recent history up to and including the current reading, oldest first, one per time. */
 function timeline(reading: StationReading, history: readonly StationReading[]): StationReading[] {
   const byTime = new Map<SimTime, StationReading>();
-  for (const past of history) if (past.readAt < reading.readAt) byTime.set(past.readAt, past);
+  const oldest = reading.readAt - RECENT_WINDOW_MS;
+  for (const past of history) {
+    if (past.readAt >= oldest && past.readAt < reading.readAt) byTime.set(past.readAt, past);
+  }
   byTime.set(reading.readAt, reading);
   return [...byTime.values()].sort((a, b) => a.readAt - b.readAt);
 }
