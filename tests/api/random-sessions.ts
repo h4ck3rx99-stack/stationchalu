@@ -58,7 +58,12 @@ function usefulCommand(state: AppState): Record<string, unknown> | null {
   if (job?.status === "on_site" || view.state === "WAITING_POWER") {
     return fault !== undefined ? { type: "repair", faultId: fault.faultId } : { type: job === undefined ? "say_fixed" : "sign_off", caseId: view.id };
   }
-  return view.state === "PARTNER_FIX" ? { type: "say_fixed", caseId: view.id } : null;
+  if (view.state !== "PARTNER_FIX") return null;
+  const step = view.partnerFix;
+  if (step === null || fault === undefined) return { type: "say_fixed", caseId: view.id };
+  return step.id === "put_good_battery_in_bad_slot"
+    ? { type: "place_battery", slot: view.affectedSlots[0] ?? 1 }
+    : { type: "answer_check", checkId: step.id, answer: step.answers[0].id, caseId: view.id };
 }
 
 /** Each file runs its own share of the histories, so Vitest can run them side by side. */

@@ -18,6 +18,7 @@ import { failuresNow, lookAtGate, report, run } from "./advance";
 import { compareSwap, fixCheck, focusSlot, pendingCheck, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { faultsInPlace } from "./facts";
 import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
+import { slotInText } from "./words";
 import { actionReason, factsOnly, failureReason, type Reason } from "./reasons";
 import { activeJob } from "./jobs";
 import { HOME_STATION_ID } from "./scenario";
@@ -67,10 +68,15 @@ export interface Refusal {
 
 export type Outcome =
   /** `notice`: something to know although the command was accepted. */
-  | { readonly ok: true; readonly notice: Reason | null }
+  | {
+      readonly ok: true;
+      readonly notice: Reason | null;
+      /** The case it was about, if there is one. */
+      readonly caseId?: string;
+    }
   | ({ readonly ok: false } & Refusal);
 
-const done: Outcome = { ok: true, notice: null };
+const done = { ok: true, notice: null } as const satisfies Outcome;
 const refuse = (code: string, message: string, reason: Reason | null = null): Outcome => ({ ok: false, code, message, reason });
 
 /** The named case, or the newest open one that fits. */
@@ -83,34 +89,6 @@ const noCase = refuse("no_case", "There is no such open case.");
 
 function fromTransition(result: ReturnType<typeof run>): Outcome {
   return result.ok ? done : refuse(result.code, result.reason);
-}
-
-/** "slot 3", "slot no. 3", "स्लॉट ३". Anything less plain counts as no slot. */
-function slotInText(text: string): SlotNumber | null {
-  const western = text.replace(/[\u0966-\u096f]/g, (digit) => String(digit.charCodeAt(0) - 0x0966));
-  const found = [...western.matchAll(/(?:slot|स्लॉट|स्लाट)\s*(?:no\.?|number|नंबर|नं\.?|#)?\s*(\d+)/giu)].map((match) => Number(match[1]));
-  const [slot] = found;
-  return new Set(found).size === 1 && slot >= 1 && slot <= 8 ? (slot as SlotNumber) : null;
-}
-
-/**
- * Hazard words in anything a partner writes. Code decides here, before any LLM.
- * Returns true if the text led to a hazard or to the hazard question.
- */
-function hazardWords(world: World, caseId: string, text: string | null, slot: SlotNumber | null): boolean {
-  const { level, triggers } = classifyReport(text ?? "");
-  const find = (): CaseView | undefined => world.findCase(caseId);
-  if (level === "clear") {
-    for (const trigger of triggers) {
-      const view = find();
-      if (view !== undefined) run(world, view, { type: "report_hazard", trigger, source: "report", slot });
-    }
-    return true;
-  }
-  const view = find();
-  if (level !== "ambiguous" || view === undefined || view.state === "HAZARD" || view.hazardStatus === "asking") return false;
-  const result = run(world, view, { type: "ask_hazard_question" });
-  return result.ok;
 }
 
 async function reportProblem(world: World, command: Extract<EngineCommand, { type: "report" }>): Promise<Outcome> {
@@ -126,9 +104,7 @@ async function reportProblem(world: World, command: Extract<EngineCommand, { typ
       slots = known === undefined ? seen.slots : seen.slots.filter((slot) => known.affectedSlots.includes(slot));
     }
   }
-  const caseId = report(world, slots, "partner", command.text);
-  hazardWords(world, caseId, command.text, named);
-  return done;
+  return { ...done, caseId: report(world, slots, "partner", command.text) };
 }
 
 /** The two checks that change something physically: doing them is the repair. */
@@ -151,9 +127,7 @@ async function answerCheck(world: World, command: Extract<EngineCommand, { type:
     // The step is the fix now, not a question: doing it starts the gate.
     if (answer === NOT_SURE_ANSWER) return refuse("not_done", "Please do this step first, or ask for a technician.");
     if (slot !== null) doneByHand(world, checkId, slot);
-    const outcome = await sayFixed(world, view.caseId);
-    if (outcome.ok) hazardWords(world, view.caseId, detail, null);
-    return outcome;
+    return startVerification(world, view.caseId);
   }
   if (pendingCheck(view) === checkId && answer !== NOT_SURE_ANSWER && slot !== null && view.hazardStatus !== "asking") {
     doneByHand(world, checkId, slot);
@@ -163,8 +137,7 @@ async function answerCheck(world: World, command: Extract<EngineCommand, { type:
   // Once per answer, now, while the readings of the swap are there.
   const compared = await compareSwap(world, view.caseId);
   if (compared !== null) world.append([compared]);
-  hazardWords(world, view.caseId, detail, null);
-  return done;
+  return { ...done, caseId: view.caseId };
 }
 
 function answerHazard(world: World, command: Extract<EngineCommand, { type: "answer_hazard_question" }>): Outcome {
@@ -202,32 +175,45 @@ async function whyNotClosed(world: World, view: CaseView): Promise<Reason | null
   return waiting === undefined ? null : failureReason(waiting);
 }
 
-/** A claim, never proof. It starts the gate, or is refused with what the readings show. */
+/**
+ * A claim, never proof. While a fresh reading still shows the fault it is
+ * refused at once and changes nothing: a tap is not an attempt at a fix, so it
+ * must not lower the belief in any cause. Otherwise it starts the gate.
+ */
 async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   const beingFixed = ["PARTNER_FIX", "TECHNICIAN", "WAITING_POWER"];
   const view = pickCase(world, caseId, (each) => beingFixed.includes(each.state) || each.state === "VERIFYING");
   if (view === undefined) return noCase;
+  const paused = stationPaused(world);
+  const ownHazard = view.hazardStatus === "active" || view.hazardStatus === "asking";
+  if (paused && !ownHazard && view.state !== "VERIFYING") {
+    return refuse("hazard_open", "There is an open hazard at this station. That comes first.");
+  }
+  const [failure] = paused ? [] : await failuresNow(world, view);
+  if (failure !== undefined && view.state !== "CLOSED") {
+    const reason = failureReason(failure);
+    return refuse("still_broken", reason.message, reason);
+  }
   if (view.state === "VERIFYING") {
     const reason = await whyNotClosed(world, view);
     return refuse("still_checking", reason?.message || "The readings are still being checked.", reason);
   }
   if (view.state === "DIAGNOSING" && view.hazardStatus !== "asking") {
-    const [failure] = await failuresNow(world, view);
-    if (failure !== undefined) {
-      const reason = failureReason(failure);
-      return refuse("still_broken", reason.message, reason);
-    }
     // The readings look good, so let the gate decide.
     const causeId = (await ranking(world, view))[0]?.causeId ?? null;
     const acted = run(world, view, { type: "act", causeId, route: "PARTNER_FIX" });
     if (!acted.ok) return fromTransition(acted);
   }
-  const latest = world.findCase(view.caseId) ?? view;
-  const result = run(world, latest, { type: "partner_says_fixed", slot: latest.affectedSlots[0] ?? null, note: null });
+  return startVerification(world, view.caseId);
+}
+
+async function startVerification(world: World, caseId: string): Promise<Outcome> {
+  const view = world.findCase(caseId);
+  if (view === undefined) return noCase;
+  const result = run(world, view, { type: "partner_says_fixed", slot: view.affectedSlots[0] ?? null, note: null });
   if (!result.ok) return fromTransition(result);
-  const verifying = world.findCase(view.caseId);
-  if (verifying === undefined) return done;
-  return { ok: true, notice: await whyNotClosed(world, verifying) };
+  const verifying = world.findCase(caseId) ?? view;
+  return { ok: true, notice: await whyNotClosed(world, verifying), caseId };
 }
 
 function injectFault(world: World, { causeId, slot }: Extract<EngineCommand, { type: "inject_fault" }>): Outcome {

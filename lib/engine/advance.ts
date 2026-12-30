@@ -6,9 +6,19 @@
 import { reportFailure, transition, type CaseView, type Command, type TransitionResult } from "../../core/case";
 import { choose } from "../../core/dispatch/choose";
 import { physicalView } from "../../core/sim";
-import { GATE_HOLD_SIM_MS, SLOT_COUNT, THRESHOLDS, type CaseReportedEvent, type SimTime, type SlotNumber } from "../../core/types";
+import { hazardFromReading } from "../../core/safety";
+import {
+  SLOT_COUNT,
+  SLOT_NUMBERS,
+  THRESHOLDS,
+  type CaseReportedEvent,
+  type SimTime,
+  type SlotNumber,
+  type StationReading,
+} from "../../core/types";
 import { closeCase, evaluateGate, type GateAction, type GateFailure, type GateReport } from "../../core/verify";
-import { nextStep, ranking, stationPaused, suspectBattery } from "./diagnosis";
+import { isCoolingAfterSignOff, lastKnownIfSilent } from "./cooling";
+import { NOTHING_TRIED, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
 import { traffic, trafficEvents } from "./rerouting";
 import { HOME_STATION_ID, STATIONS } from "./scenario";
@@ -18,15 +28,12 @@ import type { World } from "./world";
 type WithoutNow<T> = T extends unknown ? Omit<T, "now"> : never;
 export type CommandBody = WithoutNow<Command>;
 
-/** The gate judges the latest 3 minutes. Older readings cannot change its answer. */
-const GATE_HISTORY_MS = GATE_HOLD_SIM_MS + 20_000;
+/** Up to this long, the gate gets every reading since the check began. */
+const GATE_HISTORY_MS = 60 * 60_000;
 /** From before the check began, so that a refusal can be explained at once. */
 const GATE_LEAD_MS = 30_000;
-/**
- * Our assumption: a slot that a technician has just signed off may take this
- * long to cool. If it is still over the limit after that, it is a new hazard.
- */
-export const COOLING_AFTER_SIGN_OFF_MS = 180_000;
+/** Our assumption: a battery that was put in as the fix shows within this time whether it helped. */
+const FIX_SHOWS_AFTER_MS = 60_000;
 /** Far more than any real chain of events. Reaching it means a rule repeats itself. */
 const MAX_STEPS = 60;
 
@@ -73,11 +80,30 @@ export interface GateLook {
   readonly result: TransitionResult | null;
 }
 
+/**
+ * The readings for the gate, unfiltered, back to when the check began. A check
+ * can wait for a person for hours. After an hour, older readings are added only
+ * until each tested slot has said something about its battery: the gate takes
+ * what is still to be done from the newest reading that does, so anything older
+ * cannot change its answer.
+ */
+export async function gateHistory(world: World, view: CaseView): Promise<readonly StationReading[]> {
+  const start = Math.max(0, (view.verifyingSince ?? world.now) - GATE_LEAD_MS);
+  let from = Math.max(start, world.now - GATE_HISTORY_MS);
+  let history = await world.history(from);
+  const silent = (slot: SlotNumber): boolean =>
+    history.every(({ slots }) => slots[slot].status === null && slots[slot].soc === null);
+  while (from > start && view.plan.slots.some(silent)) {
+    from = Math.max(start, from - GATE_HISTORY_MS);
+    history = await world.history(from);
+  }
+  return history;
+}
+
 /** Runs the gate for a verifying case without adding anything to the log. */
 export function lookAtGate(world: World, view: CaseView): Promise<GateLook> {
   return world.once(`gate ${view.caseId}`, async () => {
-    const from = Math.max((view.verifyingSince ?? world.now) - GATE_LEAD_MS, world.now - GATE_HISTORY_MS);
-    const history = await world.history(from);
+    const history = await gateHistory(world, view);
     const result = transition(view, { type: "run_gate", history, now: world.now });
     if (result.ok) return { report: result.gate, refusal: null, actions: result.gate?.actions ?? [], result };
     const closing = closeCase({ events: world.coreEvents, caseId: view.caseId, history, now: world.now });
@@ -106,19 +132,18 @@ export async function failuresNow(world: World, view: CaseView): Promise<readonl
 
 type Rule = (world: World) => boolean | Promise<boolean>;
 
-/** A hot slot is a hazard whatever anyone has said. */
+/** A hot slot is a hazard whatever anyone has said, and so is one that was hot when it fell silent. */
 const hazardReadings: Rule = async (world) => {
-  const { hazards } = notice(await world.reading());
+  const hazards = [...notice(await world.reading()).hazards];
+  for (const slot of SLOT_NUMBERS) {
+    const last = hazards.some((each) => each.slot === slot) ? null : await lastKnownIfSilent(world, slot);
+    const { level, triggers } = last === null ? { level: "unknown", triggers: [] } : hazardFromReading(last);
+    if (level === "hazard") hazards.push({ slot, triggers });
+  }
   for (const { slot, triggers } of hazards) {
     const covering = world.openCases.find((view) => view.plan.slots.includes(slot));
     if (covering?.hazardStatus === "active") continue;
-    // The log, not the status, says when a technician last made a slot safe: the status is lost on reopening.
-    const signedOff = world.events.findLast(
-      (event) =>
-        event.type === "technician_sign_off" &&
-        (world.findCase(event.caseId)?.plan.slots.includes(slot) ?? false),
-    );
-    if (signedOff !== undefined && world.now - signedOff.simTime < COOLING_AFTER_SIGN_OFF_MS) continue;
+    if (await isCoolingAfterSignOff(world, slot)) continue;
     const caseId = covering?.caseId ?? report(world, [slot], "sensor", null);
     const view = world.findCase(caseId);
     if (view === undefined) continue;
@@ -153,6 +178,29 @@ const sensorFaults: Rule = async (world) => {
   return true;
 };
 
+/** When the partner replaced the battery in a battery fault, or null if that is not done, or not the fix. */
+function batteryFixTriedAt(view: CaseView): SimTime | null {
+  if (!view.plan.retireBadBattery || view.closing.awaitingRetirement.length > 0) return null;
+  const began = stateChanges(view).findLast((change) => change.to === "PARTNER_FIX")?.simTime ?? view.lastEventAt;
+  return Math.max(began, ...view.plan.slots.map((slot) => view.slotChangedAt[slot] ?? -Infinity));
+}
+
+/**
+ * The partner wants a technician instead of trying a fix or waiting for power.
+ * The state machine leads there only through a verification, so it is passed
+ * without running the gate. The reason names no cause: nothing was tried.
+ */
+function leaveForTechnician(world: World, view: CaseView): boolean {
+  const base = {
+    type: "case_state_changed", simTime: world.now, sessionId: world.sessionId, actor: "system", caseId: view.caseId,
+  } as const;
+  world.append([
+    { ...base, from: view.state, to: "VERIFYING", reason: "The partner asked for a technician." },
+    { ...base, from: "VERIFYING", to: "DIAGNOSING", reason: `${NOTHING_TRIED} no fix was tried.` },
+  ]);
+  return true;
+}
+
 /** Moves each case one step, if there is a step that needs nobody's input. */
 const caseSteps: Rule = async (world) => {
   const paused = stationPaused(world);
@@ -181,7 +229,17 @@ const caseSteps: Rule = async (world) => {
         if (run(world, view, body).ok) return true;
         break;
       }
+      case "PARTNER_FIX": {
+        if (paused) break;
+        if (view.technicianRequested) return leaveForTechnician(world, view);
+        // The new battery is in, but nobody has said so. The gate finds out if it helped.
+        const triedAt = batteryFixTriedAt(view);
+        const due = triedAt !== null && world.now - triedAt >= FIX_SHOWS_AFTER_MS;
+        if (due && run(world, view, { type: "partner_says_fixed", slot: null, note: "The battery was replaced." }).ok) return true;
+        break;
+      }
       case "WAITING_POWER":
+        if (!paused && view.technicianRequested) return leaveForTechnician(world, view);
         if ((await world.reading()).supplyPresent === true && run(world, view, { type: "power_returned" }).ok) return true;
         break;
       case "VERIFYING": {

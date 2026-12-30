@@ -51,27 +51,29 @@ describe.each([
     expect(state.drivers.map((each) => each.status)).toEqual(["rerouted", "rerouted"]);
     for (const { plan } of state.drivers) expect(plan).not.toMatchObject({ stationId: state.station.id });
 
-    // 5. Someone taps "Fixed" while it is still broken.
+    // 5. Someone taps "Fixed" while it is still broken. The agent refuses and shows that no current is flowing.
     later(1_234);
-    const tapped = await b.send({ type: "say_fixed" });
-    expect(tapped.notice).toContain("Slot 3: no current, 0 A");
-    expect(tapped.reason).toMatchObject({ code: "no_current", conditionId: "charging_current_above_threshold", slot: 3, measured: 0, unit: "A" });
-    expect(theCase(tapped.state)).toMatchObject({ state: "VERIFYING", closedAt: null, checklist: { outcome: "waiting" } });
-    expect(theCase(tapped.state).checklist?.failures[0].message).toContain("no current");
-    // A second tap changes nothing.
-    expect(await b.send({ type: "say_fixed" })).toMatchObject({ ok: false, error: { code: "still_checking" } });
+    const believed = theCase(state).ranking;
+    for (let taps = 0; taps < 2; taps += 1) {
+      const tapped = await b.send({ type: "say_fixed" });
+      expect(tapped).toMatchObject({ ok: false, notice: null, error: { code: "still_broken" } });
+      expect(tapped.error?.message).toContain("Slot 3: no current, 0 A");
+      expect(tapped.reason).toMatchObject({ code: "no_current", conditionId: "charging_current_above_threshold", slot: 3, measured: 0, unit: "A" });
+      expect(theCase(tapped.state)).toMatchObject({ state: "TECHNICIAN", closedAt: null, checklist: null, failedFixes: [] });
+      expect(theCase(tapped.state).ranking).toEqual(believed);
+    }
 
     // 6. Repair the slot. The checklist turns green and the case closes itself.
     await b.do({ type: "technician_arrive" });
     later(5 * SECOND);
-    const repaired = await b.do({ type: "repair", faultId: state.simulator.faults[0].faultId });
-    expect(theCase(repaired).state).toBe("VERIFYING");
+    await b.do({ type: "repair", faultId: state.simulator.faults[0].faultId });
+    expect(theCase(await b.do({ type: "sign_off" }))).toMatchObject({ state: "VERIFYING", checklist: { outcome: "waiting" } });
     state = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
     expect(theCase(state)).toMatchObject({ state: "CLOSED", checklist: { outcome: "passed" } });
     for (const condition of Object.values(theCase(state).checklist?.conditions ?? {})) expect(condition).toMatchObject({ status: "pass", code: "ok" });
     expect(state.station.status).toBe("operational");
     expect(state.drivers.map((each) => each.status)).toEqual(["on_the_way", "on_the_way"]);
-    expect(state.jobCards[0].status).toBe("cancelled");
+    expect(state.jobCards[0].status).toBe("done");
     expect(state.technicians.every((each) => each.available)).toBe(true);
     const closing = theCase(state).timeline.filter((each) => each.type === "case_closed");
     expect(closing).toMatchObject([{ actor: "gate" }]);
@@ -82,13 +84,15 @@ describe.each([
     await b.state();
     await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
     await b.do({ type: "request_technician" });
-    await b.do({ type: "say_fixed" });
+    await b.do({ type: "technician_arrive" });
+    // The technician says it is done, but it is not.
+    expect(theCase(await b.do({ type: "sign_off", causeId: "C4" })).checklist?.failures[0].message).toContain("no current");
     const state = await b.watch(4 * MINUTE, (each) => theCase(each).round === 2);
-    expect(theCase(state)).toMatchObject({ round: 2, closedAt: null });
+    expect(theCase(state)).toMatchObject({ round: 2, closedAt: null, failedFixes: ["C4"] });
     expect(theCase(state).lastFailure).toContain("Slot 3: no current, 0 A");
     expect(theCase(state).lastFailureReason).toMatchObject({ code: "no_current", slot: 3, measured: 0, unit: "A" });
-    // The partner had asked for a technician, so one is still on the way.
-    expect(state.jobCards).toHaveLength(1);
+    // The partner had asked for a technician, so the next one is on the way.
+    expect(state.jobCards.map((each) => each.status)).toEqual(["done", "en_route"]);
     expect((await b.watch(3 * MINUTE)).cases.every((each) => each.state !== "CLOSED")).toBe(true);
   });
 });
@@ -114,6 +118,5 @@ it("gives the real reason even when Fixed is tapped before the first reading aft
   await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
   await b.do({ type: "request_technician" });
   later(SECOND);
-  expect((await b.send({ type: "say_fixed" })).notice).toContain("Slot 3: no current, 0 A");
   expect((await b.send({ type: "say_fixed" })).error?.message).toContain("Slot 3: no current, 0 A");
 });

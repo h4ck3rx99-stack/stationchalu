@@ -24,7 +24,8 @@ it("a poll on a case with 200 events is fast enough, also right after a server r
     ({ events: { used } } = await b.do(i % 2 === 0 ? { type: "report", text: "still not charging", slot: 3 } : { type: "place_battery", slot: 3 }));
   }
   await b.send({ type: "request_technician" });
-  await b.do({ type: "say_fixed" });
+  await b.do({ type: "technician_arrive" });
+  await b.do({ type: "sign_off" });
   const state = await b.state();
   expect(theCase(state).state).toBe("VERIFYING");
 

@@ -36,7 +36,7 @@ import type { GateOutcome } from "../../core/verify";
 import { roadDistanceKm } from "../../core/geo";
 import { SWAP_MINUTES } from "../../core/reroute/assign";
 import { lookAtGate } from "./advance";
-import { fixCheck, followUp, ifAllowed, ifStillSafe, pendingCheck, ranking, stateChanges, stationPaused } from "./diagnosis";
+import { failedFixes, fixCheck, followUp, ifAllowed, ifStillSafe, pendingCheck, ranking, stateChanges, stationPaused } from "./diagnosis";
 import type { LogEvent } from "./events";
 import { faultsInPlace, type FaultInPlace } from "./facts";
 import { actionsForPartner, technicianIsHere, withText, type ShownAction } from "./handling";
@@ -181,13 +181,16 @@ export interface AppState {
   readonly technicians: readonly Technician[];
   readonly drivers: readonly DriverState[];
   readonly stations: readonly Station[];
-  readonly events: { readonly used: number; readonly max: number };
+  /** `full`: only what belongs to a hazard is still accepted. The rest needs a reset. */
+  readonly events: { readonly used: number; readonly max: number; readonly full: boolean };
 }
 
 export interface StateOptions {
   readonly storage: Storage;
   readonly basicMode: boolean;
   readonly maxEvents: number;
+  /** How many of them are kept for hazards. */
+  readonly reservedEvents: number;
 }
 
 /** The strongest evidence, and every compared swap answer even if it was not counted. */
@@ -316,7 +319,7 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
     affectedSlots: view.affectedSlots,
     slotsToVerify: view.plan.slots,
     actingCause: view.actingCause,
-    failedFixes: view.failedFixes,
+    failedFixes: failedFixes(view),
     hazard: {
       status: view.hazardStatus,
       deadlineServerTime:
@@ -442,6 +445,10 @@ export async function buildState(world: World, options: StateOptions): Promise<A
     technicians: technicians(world),
     drivers: drivers(world),
     stations: places,
-    events: { used: world.events.length, max: options.maxEvents },
+    events: {
+      used: world.events.length,
+      max: options.maxEvents,
+      full: world.events.length >= options.maxEvents - options.reservedEvents,
+    },
   };
 }

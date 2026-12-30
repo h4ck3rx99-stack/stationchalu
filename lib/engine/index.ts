@@ -14,4 +14,5 @@ export {
   type EvidenceState,
   type TimelineState,
 } from "./state";
+export { MAX_TEXT_LENGTH, isClear, raiseHazards, wordsInBody, wordsInBrokenBody, type HazardWords } from "./words";
 export { SessionMemory, World } from "./world";

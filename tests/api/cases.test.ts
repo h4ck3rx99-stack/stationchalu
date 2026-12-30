@@ -111,11 +111,10 @@ describe("hazards", () => {
     expect(theCase(hot)).toMatchObject({ state: "HAZARD", affectedSlots: [5] });
     expect(await b.send({ type: "place_battery", slot: 5 })).toMatchObject({ ok: false, error: { code: "too_hot" } });
     await b.do({ type: "technician_arrive" });
-    const signed = await b.do({ type: "sign_off" });
-    expect(theCase(signed).state).toBe("VERIFYING");
-    // Nothing was repaired: it is still hot after the time to cool.
-    const again = await b.watch(4 * MINUTE, (each) => theCase(each).state === "HAZARD");
-    expect(theCase(again).state).toBe("HAZARD");
+    // Nothing was repaired: it is not cooling, so it is a hazard again at once.
+    const again = await b.do({ type: "sign_off" });
+    expect(theCase(again)).toMatchObject({ state: "HAZARD", hazard: { status: "active" } });
+    expect(again.station.status).toBe("blocked");
     expect(again.jobCards.map((each) => each.status)).toEqual(["done", "en_route"]);
   });
 
@@ -123,7 +122,8 @@ describe("hazards", () => {
     const b = await opened();
     await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
     await b.do({ type: "request_technician" });
-    await b.do({ type: "say_fixed" });
+    await b.do({ type: "technician_arrive" });
+    await b.do({ type: "sign_off" });
     await b.do({ type: "inject_fault", causeId: "C6", slot: 5 });
     const state = await b.do({ type: "report", text: "smoke from slot 5" });
     expect(theCase(state, "case-2").state).toBe("HAZARD");
@@ -270,8 +270,8 @@ describe("rules of a case", () => {
     const b = await opened();
     await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
     await b.do({ type: "request_technician" });
-    await b.do({ type: "say_fixed" });
     await b.do({ type: "repair", faultId: "fault-1" });
+    await b.do({ type: "say_fixed" });
     const closed = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
     expect(closed.jobCards.map((each) => each.status)).toEqual(["cancelled"]);
 
@@ -308,8 +308,8 @@ describe("rules of a case", () => {
     later(60 * MINUTE);
     expect((await b.state()).events.used).toBe(third.events.used);
     // Once the station works again they can come here, and a later fault starts from the beginning.
-    await b.do({ type: "say_fixed" });
     await b.do({ type: "repair", faultId: "fault-1" });
+    await b.do({ type: "say_fixed" });
     const closed = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
     expect(closed.drivers.map((each) => each.status)).toEqual(["on_the_way", "on_the_way"]);
     await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });

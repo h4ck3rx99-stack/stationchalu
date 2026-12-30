@@ -9,17 +9,29 @@ import {
   apply,
   buildState,
   fromRow,
+  isClear,
   nextDeadline,
   openingEvents,
+  raiseHazards,
   toRow,
   type AppState,
   type EngineCommand,
+  type HazardWords,
   type LogEvent,
   type Outcome,
 } from "../engine";
 
 /** Our assumptions, for a small demo on free hosting. */
 export const MAX_EVENTS_PER_SESSION = 1_000;
+/** Kept free for hazards: raising one, its technician, new plans for drivers, sign-off and the last check. */
+export const RESERVED_EVENTS = 100;
+/** What must still work in a full session, so that a hazard can be seen through. */
+const HAZARD_COMMANDS: readonly EngineCommand["type"][] = [
+  "answer_hazard_question",
+  "request_technician",
+  "technician_arrive",
+  "sign_off",
+];
 export const MAX_NEW_SESSIONS_PER_MINUTE = 60;
 export const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60_000;
 const TOUCH_EVERY_MS = 10 * 60_000;
@@ -88,10 +100,23 @@ async function load(id: string): Promise<{ entry: Remembered; lastSeenAt: number
   return { entry, lastSeenAt: loaded.lastSeenAt };
 }
 
+/** What one request asks for. */
+export interface Asked {
+  /** Null if the request holds no valid command. */
+  readonly command: EngineCommand | null;
+  /** Hazard words anywhere in the request, valid or not. */
+  readonly words: HazardWords | null;
+}
+
 /** Runs one command. If it is refused or impossible, the world is as it was before. */
-async function tryCommand(world: World, command: EngineCommand): Promise<Outcome> {
-  if (world.events.length >= MAX_EVENTS_PER_SESSION) {
+async function tryCommand(world: World, command: EngineCommand, words: HazardWords | null): Promise<Outcome> {
+  const room = MAX_EVENTS_PER_SESSION - (HAZARD_COMMANDS.includes(command.type) ? 0 : RESERVED_EVENTS);
+  if (world.events.length >= room) {
     return { ok: false, code: "session_full", message: "This demo session is full. Please reset it to go on.", reason: null };
+  }
+  if (command.type === "sign_off" && isClear(words)) {
+    const message = "The note describes a danger, so the hazard stays open.";
+    return { ok: false, code: "hazard_in_note", message, reason: null };
   }
   const before = world.events.length;
   let outcome: Outcome;
@@ -103,8 +128,7 @@ async function tryCommand(world: World, command: EngineCommand): Promise<Outcome
     console.error("Command failed", command.type, error);
     outcome = { ok: false, code: "not_possible", message: "This is not possible right now.", reason: null };
   }
-  if (outcome.ok) await advance(world);
-  else world.rollBack(before);
+  if (!outcome.ok) world.rollBack(before);
   return outcome;
 }
 
@@ -114,7 +138,7 @@ async function tryCommand(world: World, command: EngineCommand): Promise<Outcome
  * Otherwise everything is decided again on the new log, so that two requests
  * can never both apply the same due thing.
  */
-async function update(id: string, command: EngineCommand | null): Promise<{ entry: Remembered; outcome: Outcome | null } | null> {
+async function update(id: string, { command, words }: Asked): Promise<{ entry: Remembered; outcome: Outcome | null } | null> {
   const db = await getDb();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const loaded = await load(id);
@@ -125,13 +149,16 @@ async function update(id: string, command: EngineCommand | null): Promise<{ entr
     const { settled } = entry;
     const nothingDue =
       settled !== null && settled.seq === lastSeq(entry.events) && settled.tick === tickOf(now) && now < settled.until;
-    if (nothingDue && command === null) return { entry, outcome: null };
+    if (nothingDue && command === null && words === null) return { entry, outcome: null };
 
     const world = new World(id, entry.events, now, serverNow, entry.memory);
     let outcome: Outcome | null = null;
     try {
       if (!nothingDue) await advance(world);
-      if (command !== null) outcome = await tryCommand(world, command);
+      if (command !== null) outcome = await tryCommand(world, command, words);
+      // Whatever became of the command, and however full the session is.
+      if (words !== null) raiseHazards(world, words, outcome?.ok ? (outcome.caseId ?? null) : null);
+      if (outcome?.ok || words !== null) await advance(world);
       if (world.added.length > 0) {
         const saved = await db.append(id, lastSeq(entry.events), world.added.map((event) => toRow(event, serverNow)), serverNow);
         if (!saved) {
@@ -167,7 +194,7 @@ function view(id: string, entry: Remembered, basicMode: boolean, storage: Storag
   return {
     etag: `"2-${who}-${lastSeq(entry.events)}-${at}-${basicMode ? "b" : "l"}${storage[0]}"`,
     state: () =>
-      buildState(new World(id, entry.events, at, serverNow, entry.memory), { basicMode, storage, maxEvents: MAX_EVENTS_PER_SESSION }),
+      buildState(new World(id, entry.events, at, serverNow, entry.memory), { basicMode, storage, maxEvents: MAX_EVENTS_PER_SESSION, reservedEvents: RESERVED_EVENTS }),
   };
 }
 
@@ -198,12 +225,12 @@ export async function deleteSession(id: string): Promise<void> {
 /** Brings the session up to date and calls `use` with it. Null if there is no such session. */
 export async function withSession<Result>(
   id: string | null,
-  command: EngineCommand | null,
+  asked: Asked,
   use: (view: View, outcome: Outcome | null) => Promise<Result>,
 ): Promise<Result | null> {
   if (id === null || !SESSION_ID.test(id)) return null;
   return inTurn(id, async () => {
-    const updated = await update(id, command);
+    const updated = await update(id, asked);
     return updated === null ? null : use(view(id, updated.entry, isBasicMode(), (await getDb()).storage), updated.outcome);
   });
 }

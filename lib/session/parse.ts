@@ -1,9 +1,8 @@
 /** Checks a command from the outside, field by field. Anything not on the list is refused. */
 import { CHECKS, HAZARD_ANSWERS, HAZARD_ITEMS } from "../../core/safety";
 import { CAUSE_IDS, CHECK_IDS, MAX_CLOCK_SPEED, SLOT_NUMBERS, type CauseId, type CheckId, type SlotNumber } from "../../core/types";
-import type { EngineCommand } from "../engine";
+import { MAX_TEXT_LENGTH, type EngineCommand } from "../engine";
 
-export const MAX_TEXT_LENGTH = 500;
 const MAX_ID_LENGTH = 40;
 
 export type ApiCommand = EngineCommand | { readonly type: "reset_session" };

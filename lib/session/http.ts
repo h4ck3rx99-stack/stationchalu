@@ -1,10 +1,11 @@
 /** The two API calls as plain Request and Response, so that tests need no server. */
-import type { AppState, Reason } from "../engine";
+import { wordsInBody, wordsInBrokenBody, type AppState, type HazardWords, type Reason } from "../engine";
 import { parseCommand } from "./parse";
 import { Busy, SESSION_LIFETIME_MS, createSession, deleteSession, withSession, type View } from "./service";
 
 export const SESSION_COOKIE = "stationchalu_session";
-const MAX_BODY_LENGTH = 8_000;
+const MAX_BODY_BYTES = 8_000;
+const NOTHING_ASKED = { command: null, words: null } as const;
 
 export interface ApiError {
   readonly code: string;
@@ -55,7 +56,7 @@ async function openNew(answer: (view: View) => Promise<Response>): Promise<Respo
   if (id === null) {
     return fail(429, "too_many_sessions", "Many people are opening this demo right now. Please try again in a minute.");
   }
-  const response = await withSession(id, null, answer);
+  const response = await withSession(id, NOTHING_ASKED, answer);
   if (response === null) throw new Error("A new session was not found");
   response.headers.append("Set-Cookie", cookie(id));
   return response;
@@ -74,8 +75,42 @@ export function handleState(request: Request): Promise<Response> {
       if (sameTag(request, view.etag)) return new Response(null, { status: 304, headers });
       return Response.json(await view.state(), { headers });
     };
-    return (await withSession(sessionId(request), null, answer)) ?? openNew(answer);
+    return (await withSession(sessionId(request), NOTHING_ASKED, answer)) ?? openNew(answer);
   });
+}
+
+/** Reads a body up to the limit and no further. `cut` means that there was more. */
+async function readBody(request: Request): Promise<{ text: string; cut: boolean }> {
+  const reader = request.body?.getReader();
+  if (reader === undefined) return { text: "", cut: false };
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  let cut = Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { text: text + decoder.decode(), cut };
+    text += decoder.decode(value.subarray(0, MAX_BODY_BYTES - size), { stream: true });
+    size += value.length;
+    cut ||= size > MAX_BODY_BYTES;
+    if (cut) {
+      await reader.cancel();
+      return { text, cut };
+    }
+  }
+}
+
+/**
+ * Refuses a request that holds no valid command. If it speaks of a danger, that
+ * is recorded all the same, and the answer shows it.
+ */
+async function failWithWords(id: string | null, words: HazardWords | null, status: number, code: string, message: string): Promise<Response> {
+  if (words === null) return fail(status, code, message);
+  const response = await withSession(id, { command: null, words }, async (view) => {
+    const reply: CommandReply = { ok: false, notice: null, reason: null, error: { code, message }, state: await view.state() };
+    return Response.json(reply, { status, headers: { ...HEADERS, ETag: view.etag } });
+  });
+  return response ?? fail(status, code, message);
 }
 
 export function handleCommand(request: Request): Promise<Response> {
@@ -84,18 +119,20 @@ export function handleCommand(request: Request): Promise<Response> {
     if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
       return fail(415, "not_json", "Send the command as application/json.");
     }
-    const text = await request.text();
-    if (text.length > MAX_BODY_LENGTH) return fail(413, "too_long", "The command is too long.");
+    const id = sessionId(request);
+    const { text, cut } = await readBody(request);
+    if (cut) return failWithWords(id, wordsInBrokenBody(text), 413, "too_long", "The command is too long.");
     let body: unknown;
     try {
       body = JSON.parse(text);
     } catch {
-      return fail(400, "bad_json", "The body is not valid JSON.");
+      return failWithWords(id, wordsInBrokenBody(text), 400, "bad_json", "The body is not valid JSON.");
     }
+    // Before anything can refuse the command.
+    const words = wordsInBody(body);
     const parsed = parseCommand(body);
-    if (!parsed.ok) return fail(400, "bad_command", parsed.message);
+    if (!parsed.ok) return failWithWords(id, words, 400, "bad_command", parsed.message);
     const { command } = parsed;
-    const id = sessionId(request);
 
     if (command.type === "reset_session") {
       const response = await openNew(async (view) => {
@@ -107,7 +144,7 @@ export function handleCommand(request: Request): Promise<Response> {
       return response;
     }
 
-    const response = await withSession(id, command, async (view, outcome) => {
+    const response = await withSession(id, { command, words }, async (view, outcome) => {
       const refused = outcome !== null && !outcome.ok;
       const reply: CommandReply = {
         ok: !refused,

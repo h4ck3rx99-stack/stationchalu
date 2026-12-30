@@ -4,7 +4,7 @@
  * `diagnosisHistory`, the comparison in `compareSwap` and the decision in
  * `nextStep`.
  */
-import type { CaseView } from "../../core/case";
+import { causeFromReason, type CaseView } from "../../core/case";
 import {
   confirmInCase,
   isSwapCheck,
@@ -169,12 +169,18 @@ export function followUp(world: World, view: CaseView): SwapFollowUp | null {
   return swapFollowUp(asked.slice(0, last), pending);
 }
 
-function failedFixes(view: CaseView): readonly CauseId[] {
+/**
+ * Starts the reason for leaving a verification that says nothing about a fix.
+ * The same words as in core/case, where such a move blames no cause either.
+ */
+export const NOTHING_TRIED = "Cannot verify:";
+
+/** The fixes that failed in the present trouble. The log names the cause at the start of the reason. */
+export function failedFixes(view: CaseView): readonly CauseId[] {
   const since = episodeStart(view);
-  const before = stateChanges(view).filter(
-    (change) => change.seq < since && change.from === "VERIFYING" && change.to === "DIAGNOSING" && /^C\d+: /.test(change.reason ?? ""),
-  ).length;
-  return view.failedFixes.slice(before);
+  return stateChanges(view).flatMap((change) =>
+    change.seq > since && change.from === "VERIFYING" && change.to === "DIAGNOSING" ? (causeFromReason(change.reason) ?? []) : [],
+  );
 }
 
 /** Ranks the causes on readings taken now. */
@@ -232,8 +238,10 @@ export async function focusSlot(world: World, view: CaseView): Promise<SlotNumbe
  * the suspect in a battery fault, wherever it is now.
  */
 export async function suspectBattery(world: World, view: CaseView, slot: SlotNumber): Promise<string | null> {
-  const since = stateChanges(view).findLast((change) => change.to === "REOPENED")?.simTime ?? view.timeline[0].event.simTime;
-  return (await world.readingAt(since)).slots[slot].battery?.id || null;
+  // By order and not by time: a battery may have been placed in the same moment.
+  const began = stateChanges(view).findLast((change) => change.to === "REOPENED")?.seq ?? view.timeline[0].event.seq;
+  const reading = await world.once(`reported ${view.caseId}`, () => world.before(began).reading());
+  return reading.slots[slot].battery?.id || null;
 }
 
 async function permissions(world: World, view: CaseView): Promise<readonly CheckPermission[]> {
@@ -300,7 +308,9 @@ export function fixCheck(causeId: CauseId | null): CheckId | null {
 /** The last verification failed after a fix by the partner, not by a technician. */
 function partnerFixFailed(view: CaseView): boolean {
   const changes = stateChanges(view);
-  const failedAt = changes.findLastIndex((change) => change.from === "VERIFYING" && change.to === "DIAGNOSING");
+  const failedAt = changes.findLastIndex(
+    (change) => change.from === "VERIFYING" && change.to === "DIAGNOSING" && !change.reason?.startsWith(NOTHING_TRIED),
+  );
   return failedAt > 0 && changes[failedAt].seq > episodeStart(view) && changes[failedAt - 1].from === "PARTNER_FIX";
 }
 
