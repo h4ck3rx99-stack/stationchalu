@@ -48,8 +48,16 @@ const isHazardNoun = (word: string): boolean => HAZARD_NOUNS.some((set) => set.h
 /** The first words of "jalne ki smell" / "जलने की गंध" (a burning smell). */
 const BURNING_OF = new Set(["jalne", "ki", "जलने", "की"].map(canonicalWord));
 
-/** "smoke", "any sparks", "jalne ki smell": a bare list item that shares its neighbour's verb and negation. */
+const isUnitName = (word: string): boolean => lex.BATTERY.has(word) || lex.CHARGER.has(word) || lex.DEVICE.has(word);
+
+/**
+ * "smoke", "any sparks", "jalne ki smell", or "charger" in "charger aur battery garam hai":
+ * a bare list item that shares its neighbour's verb and negation.
+ */
 function isListItem(words: readonly string[]): boolean {
+  if (words.some(isUnitName) && words.every((word) => isUnitName(word) || lex.DETERMINERS.has(word) || word === "the")) {
+    return true;
+  }
   return words.some(isHazardNoun) && words.every((word) => isHazardNoun(word) || lex.DETERMINERS.has(word) || BURNING_OF.has(word));
 }
 
@@ -116,7 +124,16 @@ function matches(word: string, set: WordSet): boolean {
   return false;
 }
 
-function findMentions(words: readonly string[]): Mention[] {
+function namesCharger(words: readonly string[]): boolean {
+  return words.some(
+    (word, i) => lex.CHARGER.has(word) || (lex.CHARGING.has(word) && lex.CHARGING_UNIT.has(words[i + 1] ?? "")),
+  );
+}
+
+const namesUnit = (words: readonly string[]): boolean => namesCharger(words) || words.some(isUnitName);
+
+/** `chargerBefore`: the last unit named in an earlier clause was the charger, so "it is warm" is about that. */
+function findMentions(words: readonly string[], chargerBefore: boolean): Mention[] {
   const found: Mention[] = [];
   const add = (trigger: HazardTrigger, start: number, certain: boolean, end = start): void => {
     found.push({ trigger, start, end, certain });
@@ -125,9 +142,17 @@ function findMentions(words: readonly string[]): Mention[] {
     has(words.slice(Math.max(0, index - before), index + after + 1), set);
 
   const hasBattery = has(words, lex.BATTERY);
-  const hasCharger = has(words, lex.CHARGER);
+  const hasCharger = namesCharger(words);
   const hasDevice = hasBattery || hasCharger || has(words, lex.DEVICE);
-  const heatTrigger: HazardTrigger = hasCharger && !hasBattery ? "charger_temperature" : "battery_temperature";
+  const chargerIsMeant = hasCharger || (chargerBefore && !hasDevice);
+  const addHeat = (index: number, certain: boolean): void => {
+    if (chargerIsMeant) {
+      add("charger_temperature", index, true);
+    }
+    if (hasBattery || !chargerIsMeant) {
+      add("battery_temperature", index, certain);
+    }
+  };
   const smellAt = words.findIndex((word) => matches(word, lex.SMELL));
   const burnAt = words.findIndex((word) => matches(word, lex.BURN_EN) || lex.BURN_HI.has(word));
 
@@ -177,18 +202,22 @@ function findMentions(words: readonly string[]): Mention[] {
     } else if (lex.RAIN.has(word)) {
       add("water", i, false);
     } else if (lex.VERY_HOT.has(word)) {
-      add(heatTrigger, i, true);
+      addHeat(i, true);
     } else if (lex.HOT.has(word) || (word === "gram" && !/^\d+$/u.test(words[i - 1] ?? ""))) {
-      if (hasDevice || !has(words, lex.HEAT_ELSEWHERE)) {
+      if (!/^(swap|spot)$/u.test(next) && (hasDevice || !has(words, lex.HEAT_ELSEWHERE))) {
         const slight = near(i, lex.SLIGHTLY, 3, 0);
-        add(heatTrigger, i, !slight && (hasBattery || (hasDevice && near(i, lex.VERY, 2, 0))));
+        addHeat(i, !slight && (hasBattery || (hasDevice && near(i, lex.VERY, 2, 0))));
       }
     } else if (lex.WARM.has(word)) {
       if (hasDevice || !has(words, lex.HEAT_ELSEWHERE)) {
-        add(heatTrigger, i, false);
+        addHeat(i, false);
+      }
+    } else if (lex.HEAT_OR_WEATHER.has(word)) {
+      if (hasDevice) {
+        addHeat(i, false);
       }
     } else if (lex.TEMPERATURE.has(word) && has(words, lex.HIGH)) {
-      add(heatTrigger, i, hasBattery);
+      addHeat(i, hasBattery);
     } else if (matches(word, lex.SHOCK)) {
       const idiom = /^(se|से|absorber|absorbers)$/u.test(next);
       add("electric_shock", i, !idiom);
@@ -214,9 +243,7 @@ function findMentions(words: readonly string[]): Mention[] {
 const isLight = (word: string): boolean =>
   lex.LIGHT.has(word) ||
   isHazardNoun(word) ||
-  lex.BATTERY.has(word) ||
-  lex.CHARGER.has(word) ||
-  lex.DEVICE.has(word) ||
+  isUnitName(word) ||
   lex.BURN_HI.has(word) ||
   /^\d+$/u.test(word);
 
@@ -368,6 +395,13 @@ function saysStillGoing({ words }: Clause): boolean {
 /**
  * Matches hazard words in a partner's report by code, before any LLM call.
  * One clear hazard makes the whole message clear, whatever else it denies.
+ *
+ * Past hazards stay ambiguous: the hazard question covers "since the problem
+ * started", so the partner's answer settles them.
+ *
+ * Exception: no item of the approved question names the charger, so a "No"
+ * could wrongly clear a hot charger. Any report that names the charger and
+ * heat is therefore clear, however mild, past, doubtful or denied.
  */
 export function classifyReport(text: string): ReportClassification {
   const clear = new Set<HazardTrigger>();
@@ -375,8 +409,22 @@ export function classifyReport(text: string): ReportClassification {
 
   for (const reading of readings(text)) {
     const clauses = splitClauses(reading);
+    let chargerBefore = false;
     clauses.forEach((clause, index) => {
-      for (const mention of findMentions(clause.words)) {
+      const mentions = findMentions(clause.words, chargerBefore);
+      if (namesUnit(clause.words)) {
+        chargerBefore = namesCharger(clause.words);
+      }
+      for (const mention of mentions) {
+        if (mention.trigger === "charger_temperature") {
+          const denied = negatedBefore(clause.words, mention.start) || negatedAfter(clause.words, mention.end);
+          if (denied && !namesCharger(clause.words)) {
+            ambiguous.add("battery_temperature"); // "no heat", about nothing in particular
+          } else {
+            clear.add("charger_temperature");
+          }
+          continue;
+        }
         const past = mention.certain && isPast(clause.words, mention);
         const goesOn = past && clauses.slice(index + 1).some(saysStillGoing);
         (goesOn || isClear(clause, mention) ? clear : ambiguous).add(mention.trigger);

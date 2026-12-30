@@ -86,13 +86,15 @@ export const WATER_MOVES = wordSet(
 );
 
 export const HOT = wordSet(
-  "hot heat heating heated garam garm गरम गर्म हीट हॉट हीटिंग तप",
+  "hot hotter hottest heat heating heated garam garm गरम गर्म हीट हॉट हीटिंग तप",
 );
 export const VERY_HOT = wordSet(
   "overheat overheats overheating overheated boiling melting melt melted pighal pighla pighli",
   "ओवरहीट ओवरहीटिंग पिघल पिघला पिघली उबल",
 );
 export const WARM = wordSet("warm warmer warmth lukewarm gunguna gunguni गुनगुना गुनगुनी");
+/** Mostly said of the weather, so these count only beside a device. */
+export const HEAT_OR_WEATHER = wordSet("garmi garmahat गर्मी गरमी गर्माहट");
 export const HEAT_ELSEWHERE = wordSet(
   "weather mausam day today sun dhoop dhup chai tea coffee khana food summer season swap spot",
   "मौसम धूप चाय खाना आज दिन",
@@ -127,7 +129,10 @@ export const TOUCH = wordSet(
 export const FLOWS = wordSet("aa aata aati aaya aayi aana lag lagta feel felt आ आता आती आया");
 
 export const BATTERY = wordSet("battery batteries batery battry batry baitri baitery bettery बैटरी बैट्री बेटरी बैटरियां");
-export const CHARGER = wordSet("charger chargers charjer चार्जर");
+export const CHARGER = wordSet("charger chargers charjer chargar charjar adapter adaptor चार्जर चारजर एडाप्टर");
+/** "charging unit" is a charger; "charging" alone is not. */
+export const CHARGING = wordSet("charging चार्जिंग");
+export const CHARGING_UNIT = wordSet("unit point machine box port यूनिट पॉइंट मशीन");
 export const DEVICE = wordSet(
   "slot slots station machine connector plug unit box cabinet panel wire wires taar cable socket switch",
   "स्लॉट स्टेशन मशीन कनेक्टर प्लग तार वायर पैनल डिब्बा स्विच",

@@ -107,11 +107,36 @@ describe("classifyReport wording", () => {
     "aag lag sakti hai",
     "bulb jal raha hai",
     "ajeeb si smell aa rahi hai",
-    "charger thoda garam hai",
+    "battery thodi garam hai",
+    "The charger is off. There is no heat.",
   ])("ambiguous: %s", (text) => {
     const result = classifyReport(text);
     expect(result.level).toBe("ambiguous");
     expect(result.triggers.length).toBeGreaterThan(0);
+  });
+
+  // The approved question names no charger, so it must never be asked about one.
+  it.each([
+    "charger thoda garam hai",
+    "The charger is a bit warm",
+    "Is it normal if the charger feels warm?",
+    "maybe the charger is hot",
+    "charger kal garam tha",
+    "The charger was warm earlier",
+    "charger garam nahi hai",
+    "charger me halki garmi hai",
+    "charger ka temperature zyada hai",
+    "The charging unit feels warm",
+    "charger aur battery thodi garam hai",
+    "battery and charger are slightly warm",
+    "charger chal raha hai lekin thoda garam hai",
+    "I touched the charger. It is a bit warm.",
+    "चार्जर थोड़ा गर्म है",
+    "शायद चार्जर गरम था",
+  ])("hot charger is always clear: %s", (text) => {
+    const result = classifyReport(text);
+    expect(result.level).toBe("clear");
+    expect(result.triggers).toContain("charger_temperature");
   });
 
   it.each([
@@ -129,6 +154,7 @@ describe("classifyReport wording", () => {
     "Firoz ne slot 2 use kiya",
     "aaj mausam garam hai",
     "waterproof cover missing",
+    "charger kaam nahi kar raha, aaj bahut garmi hai",
   ])("none: %s", (text) => {
     expect(classifyReport(text)).toEqual({ level: "none", triggers: [] });
   });
