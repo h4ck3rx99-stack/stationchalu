@@ -201,7 +201,8 @@ export function plan(input: PlanInput): ReroutePlan {
       driverId: driver.id,
       stationId: station.id,
       createdAtSimTime: now,
-      expiresAtSimTime: now + THRESHOLDS.reservationTimeoutMs,
+      // Travel time comes first, so it cannot expire before the driver could arrive.
+      expiresAtSimTime: now + Math.ceil(minutes * 60_000) + THRESHOLDS.reservationTimeoutMs,
       status: "held",
       units: 1,
       caseId: input.caseId ?? null,

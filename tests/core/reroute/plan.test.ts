@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { haversineKm, roadDistanceKm } from "../../../core/geo";
+import { haversineKm, roadDistanceKm, travelMinutes } from "../../../core/geo";
 import { nearestStation } from "../../../core/reroute/baseline";
 import { plan, type PlanInput } from "../../../core/reroute/plan";
 import { usableRangeKm } from "../../../core/reroute/range";
@@ -116,6 +116,21 @@ describe("plan", () => {
 });
 
 describe("reservations", () => {
+  it("cannot expire before the driver could arrive, even at the longest allowed range", () => {
+    const location = north(60);
+    const road = roadDistanceKm(ORIGIN, location);
+    const out = run({
+      // The tiny extra only absorbs floating-point rounding at the limit.
+      drivers: [driver("d1", { remainingRangeKm: road / 0.8 + 1e-9 })],
+      stations: [station("s1", { location })],
+    });
+    const travelMs = travelMinutes(road) * 60_000;
+    expect(travelMs).toBeGreaterThan(THRESHOLDS.reservationTimeoutMs);
+    expect(out.newReservations[0].expiresAtSimTime).toBe(
+      1000 + Math.ceil(travelMs) + THRESHOLDS.reservationTimeoutMs,
+    );
+  });
+
   const stations = [station("s1", { chargedStock: 1 })];
 
   it("counts live reservations against stock, and expiry returns the stock", () => {
