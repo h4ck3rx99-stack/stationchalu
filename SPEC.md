@@ -221,7 +221,8 @@ One task = one branch = one reviewed merge. Do not start a task before its depen
 
 - Workers run in herdr panes, as many as there are independent tasks. The builder and evaluator started on OpenCode; free limits kept stopping them, so on 31 Dec 2026 Aayush moved them to Claude. (T1 and the T2 attack set were finished by Claude subagents during the switch.) The reviewer stays on Gemini, so a different model family checks every PR.
 - Claude workers only commit. The lead pushes their branches and opens the PRs.
-- Claude's local settings deny access to the held-out folder.
+- Claude's settings deny opening the held-out folder with its file tools or naming it in a command. A script could still reach it, so this is a soft barrier.
+- Worker permission files are guard rails, not a boundary. The real protection for `main` is on GitHub: PRs only, required CI, no force-push.
 - Each worker uses its own git worktree and touches only the files its brief names.
 - Only the lead changes `core/types.ts` after T0.
 - A brief is at most one page: goal, files allowed, relevant spec sections, tests to pass and report format. Do not paste the whole spec.

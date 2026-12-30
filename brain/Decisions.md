@@ -2,7 +2,7 @@
 | Date | What | Why | Alternatives |
 |---|---|---|---|
 | 2026-12-30 | Next.js on Vercel, Postgres on Neon, PGlite locally | Free tiers cover a demo; same SQL in both places | One long-running server: not needed, see [[Architecture]] |
-| 2026-12-30 | Builder, reviewer and evaluator use different models | One model's blind spots are less likely to pass every check | One model for everything |
+| 2026-12-30 | Builder, reviewer and evaluator use different models | One model's blind spots are less likely to pass every check. Partly replaced by 17: builder and evaluator are now both Claude, the reviewer is still Gemini | One model for everything |
 
 ## Spec changes, 2026-12-30
 Approved by Aayush before T0. `SPEC.md` holds the exact wording.
