@@ -89,6 +89,8 @@ describe("classifyReport wording", () => {
     "There is no smoke or fire",
     "dhuan aur aag nahi hai",
     "dhuan, aag, sparks kuch nahi hai",
+    "jalne ki smell, dhuan kuch nahi hai",
+    "क्या धुआं, जलने की गंध या चिंगारी है?",
     "I don't see any smoke",
     "The battery is not swollen",
     "koi aag nahi lagi",

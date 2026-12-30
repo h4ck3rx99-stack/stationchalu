@@ -45,9 +45,12 @@ const HAZARD_NOUNS: readonly WordSet[] = [
 ];
 const isHazardNoun = (word: string): boolean => HAZARD_NOUNS.some((set) => set.has(word));
 
-/** "smoke", "any sparks", "no fire": a bare list item that shares its neighbour's verb and negation. */
+/** The first words of "jalne ki smell" / "जलने की गंध" (a burning smell). */
+const BURNING_OF = new Set(["jalne", "ki", "जलने", "की"].map(canonicalWord));
+
+/** "smoke", "any sparks", "jalne ki smell": a bare list item that shares its neighbour's verb and negation. */
 function isListItem(words: readonly string[]): boolean {
-  return words.some(isHazardNoun) && words.every((word) => isHazardNoun(word) || lex.DETERMINERS.has(word));
+  return words.some(isHazardNoun) && words.every((word) => isHazardNoun(word) || lex.DETERMINERS.has(word) || BURNING_OF.has(word));
 }
 
 function splitClauses(text: string): Clause[] {
