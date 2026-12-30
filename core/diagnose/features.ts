@@ -61,11 +61,16 @@ export interface FeatureInput {
   readonly reading: StationReading | null;
   /**
    * Past readings, any order. Used for unstable supply and on-off current.
-   * Readings older than RECENT_WINDOW_MS are ignored here, but pass everything
-   * since the first swap check was asked: `rank` compares swap answers with it.
+   * Must reach back to before the first swap check was asked, if there was one.
+   * For supply dips only the last RECENT_WINDOW_MS counts.
    */
   readonly history?: readonly StationReading[];
   readonly affectedSlots: readonly SlotNumber[];
+  /**
+   * When the first battery swap was asked for. From then on the affected slots
+   * may hold another battery, so their symptoms come from before this time.
+   */
+  readonly swapsBeganAt?: SimTime;
 }
 
 export function isFresh(lastSeen: SimTime | null, readAt: SimTime): boolean {
@@ -149,6 +154,53 @@ function isIntermittent(readings: readonly StationReading[], slot: SlotNumber): 
   return changes >= INTERMITTENT_CHANGES;
 }
 
+interface Symptom {
+  readonly slot: SlotReading;
+  /** The reading it came from. */
+  readonly from: StationReading;
+}
+
+/**
+ * What the affected slots showed before the first swap: for each, the last
+ * fresh sample. A sample taken with no supply is skipped, since it shows the
+ * power cut and not the slot.
+ */
+function symptomsBefore(
+  readings: readonly StationReading[],
+  affectedSlots: readonly SlotNumber[],
+  time: SimTime,
+): ReadonlyMap<SlotNumber, Symptom> {
+  const found = new Map<SlotNumber, Symptom>();
+  const earlier = readings
+    .filter((past) => past.readAt <= time && supplyState(past) !== "absent")
+    .sort((a, b) => a.readAt - b.readAt);
+  for (const from of earlier) {
+    for (const number of SLOT_NUMBERS) {
+      const slot = freshSlot(from, number);
+      if (slot !== null && hasValues(slot)) found.set(number, { slot, from });
+    }
+  }
+  for (const [number, { slot }] of found) {
+    const wanted =
+      affectedSlots.length > 0 ? affectedSlots.includes(number) : slotLooksAffected(slot) === true;
+    if (!wanted) found.delete(number);
+  }
+  return found;
+}
+
+/** The hottest known value. Swapping batteries must never hide a heat problem. */
+function hottest(
+  samples: readonly (SlotReading | null)[],
+  field: "batteryTemp" | "chargerTemp",
+): { value: number; slot: SlotReading } | null {
+  let best: { value: number; slot: SlotReading } | null = null;
+  for (const slot of samples) {
+    const value = slot === null ? null : known(slot[field]);
+    if (slot !== null && value !== null && (best === null || value > best.value)) best = { value, slot };
+  }
+  return best;
+}
+
 export function extractFeatures(input: FeatureInput): Feature[] {
   const { reading } = input;
   if (reading === null) return [];
@@ -198,7 +250,13 @@ export function extractFeatures(input: FeatureInput): Feature[] {
   } else {
     add("link", ["down"], "lastSeen", latestSeen, null, null, "No fresh readings from the station.");
   }
-  if (!arriving) return features;
+
+  const { affectedSlots, swapsBeganAt } = input;
+  const swapping = swapsBeganAt !== undefined && swapsBeganAt <= reading.readAt;
+  const before = swapping
+    ? symptomsBefore([...(input.history ?? []), reading], affectedSlots, swapsBeganAt)
+    : new Map<SlotNumber, Symptom>();
+  if (!arriving && before.size === 0) return features;
 
   // supply
   const supply = supplyState(reading);
@@ -220,9 +278,18 @@ export function extractFeatures(input: FeatureInput): Feature[] {
   }
 
   // spread
-  const fresh = SLOT_NUMBERS.flatMap((slot) => freshSlot(reading, slot) ?? []);
+  // After a swap, an affected slot is judged by what it showed before. If we do
+  // not know that, it stays unknown: the live reading may be of another battery.
+  const suspects = new Set([...before.values()].flatMap(({ slot }) => slot.battery?.id ?? []));
+  const fresh = SLOT_NUMBERS.flatMap((slot) => {
+    if (before.has(slot)) return before.get(slot)?.slot ?? [];
+    return swapping && affectedSlots.includes(slot) ? [] : (freshSlot(reading, slot) ?? []);
+  });
+  // A slot that was given the suspect battery is not a second fault.
+  const hasSuspect = (slot: SlotReading): boolean =>
+    !before.has(slot.slot) && slot.battery !== null && suspects.has(slot.battery.id);
   const affected = fresh.filter(
-    (slot) => input.affectedSlots.includes(slot.slot) || slotLooksAffected(slot) === true,
+    (slot) => affectedSlots.includes(slot.slot) || (slotLooksAffected(slot) === true && !hasSuspect(slot)),
   );
   const healthy = fresh.filter(
     (slot) => !affected.includes(slot) && slotLooksAffected(slot) === false,
@@ -237,16 +304,19 @@ export function extractFeatures(input: FeatureInput): Feature[] {
   // One slot stands for the case: the lowest reported slot with fresh readings,
   // or, if none was reported, the lowest that looks affected.
   const focus =
-    input.affectedSlots.length > 0
-      ? fresh.find((slot) => input.affectedSlots.includes(slot.slot))
-      : affected[0];
+    affectedSlots.length > 0
+      ? fresh.find((slot) => affectedSlots.includes(slot.slot))
+      : (fresh.find((slot) => before.has(slot.slot)) ?? affected[0]);
   if (focus === undefined) return features;
   const name = `Slot ${focus.slot}`;
+  const symptom = before.get(focus.slot);
+  const focusReadings =
+    symptom === undefined ? readings : timeline(symptom.from, input.history ?? []);
 
   if (supply !== "absent") {
     const current = known(focus.current);
     if (current !== null && canShowCharging(focus)) {
-      const value = isIntermittent(readings, focus.slot) ? "intermittent"
+      const value = isIntermittent(focusReadings, focus.slot) ? "intermittent"
         : current < CURRENT_NOISE_A ? "none"
           : current < TRICKLE_MAX_A ? "trickle" : "normal";
       const text = { intermittent: "current drops in and out", none: "has no charging current",
@@ -270,20 +340,27 @@ export function extractFeatures(input: FeatureInput): Feature[] {
     }
   }
 
-  const chargerTemp = known(focus.chargerTemp);
-  if (chargerTemp !== null) {
+  // Heat stays live: the slot before and now, and the suspect battery wherever it is.
+  const live = freshSlot(reading, focus.slot);
+  const suspectNow = SLOT_NUMBERS.map((slot) => freshSlot(reading, slot)).filter(
+    (slot) => slot !== null && hasSuspect(slot),
+  );
+  const charger = hottest([focus, live], "chargerTemp");
+  if (charger !== null) {
+    const { value: chargerTemp, slot } = charger;
     const value = chargerTemp >= THRESHOLDS.chargerOverheatTempC ? "overheated"
       : chargerTemp > THRESHOLDS.chargerNormalMaxTempC ? "warm" : "normal";
-    add("chargerTemp", [value], "chargerTemp", chargerTemp, focus.slot, focus.lastSeen,
+    add("chargerTemp", [value], "chargerTemp", chargerTemp, slot.slot, slot.lastSeen,
       `${name} charger temperature is ${value}.`);
   }
 
-  const batteryTemp = known(focus.batteryTemp);
-  if (batteryTemp !== null) {
+  const battery = hottest([focus, live, ...suspectNow], "batteryTemp");
+  if (battery !== null) {
+    const { value: batteryTemp, slot } = battery;
     const value = batteryTemp >= THRESHOLDS.batteryHazardTempC ? "hazard"
       : batteryTemp > THRESHOLDS.batteryNormalMaxTempC ? "hot" : "normal";
-    add("batteryTemp", [value], "batteryTemp", batteryTemp, focus.slot, focus.lastSeen,
-      `${name} battery temperature is ${value === "hazard" ? "over the hazard limit" : value}.`);
+    add("batteryTemp", [value], "batteryTemp", batteryTemp, slot.slot, slot.lastSeen,
+      `Slot ${slot.slot} battery temperature is ${value === "hazard" ? "over the hazard limit" : value}.`);
   }
 
   return features;
