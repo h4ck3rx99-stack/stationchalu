@@ -1,5 +1,7 @@
 // npm run eval -- --source <file> --seeds <n>
+// A held-out source writes eval/REPORT.md, any other writes eval/REPORT-dev.md.
 // Loads the TypeScript harness through Vite (already a dev dependency).
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -18,6 +20,10 @@ const seeds = Number(option("seeds", "300"));
 if (!Number.isInteger(seeds) || seeds < 1) throw new Error("--seeds must be a whole number above 0");
 const sourceFile = resolve(root, option("source", "eval/dev/dev-source.ts"));
 
+const git = (...parts) => execFileSync("git", parts, { cwd: root, encoding: "utf8" }).trim();
+const edited = git("status", "--porcelain", "--", "core/diagnose") === "" ? "" : " plus uncommitted edits";
+const diagnoseTree = `${git("rev-parse", "HEAD:core/diagnose")}${edited}`;
+
 const server = await createServer({
   root,
   configFile: false,
@@ -35,12 +41,14 @@ try {
   const text = harness.report({
     source,
     seeds,
+    diagnoseTree,
     // Line endings are normalised so the hash is the same on every machine.
     sourceSha256: createHash("sha256").update(readFileSync(sourceFile, "utf8").replaceAll("\r\n", "\n")).digest("hex"),
     attacks: JSON.parse(readFileSync(resolve(root, "eval/attacks/attack-set.json"), "utf8")),
   });
-  writeFileSync(resolve(root, "eval/REPORT.md"), text);
-  console.log(`Wrote eval/REPORT.md: ${seeds} scenarios in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  const out = source.kind === "held-out" ? "eval/REPORT.md" : "eval/REPORT-dev.md";
+  writeFileSync(resolve(root, out), text);
+  console.log(`Wrote ${out}: ${seeds} scenarios in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 } finally {
   await server.close();
 }
