@@ -6,7 +6,7 @@ import type { GateAction } from "../../../core/verify";
 import { SIM_READ_GRID_MS, readStation } from "../../../core/sim";
 import { buildWorld } from "../../../core/sim/world";
 import { finishEveryCase } from "./finish";
-import { CASE, MINUTE, SECOND, STATION, Session } from "./helpers";
+import { CASE, MINUTE, SECOND, STATION, Session, quarterLost } from "./helpers";
 
 /** Small seeded generator (mulberry32), so a failure can be repeated from its run number. */
 function random(seed: number): () => number {
@@ -45,10 +45,12 @@ export interface Played {
 /** On which steps to check that a repaired station can close all its cases. */
 export type LiveCheck = "one random step" | "every step";
 
-export function play(run: number, live: LiveCheck = "one random step"): Played {
+/** `lossy` loses one reading in four, for the whole history and 2 minutes into each LIVE check. */
+export function play(run: number, live: LiveCheck = "one random step", lossy = false): Played {
   const next = random(run);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(next() * list.length)];
   const s = new Session(`seed-${run}`);
+  if (lossy) s.loss = quarterLost(run);
   const faults: Fault[] = [];
   const trace: string[] = [];
   const fail = (why: string): never => {
@@ -255,7 +257,9 @@ export function play(run: number, live: LiveCheck = "one random step"): Played {
       required.set(id, slots);
     }
     if (live === "every step" || step === liveAt) {
-      const end = finishEveryCase(s, next);
+      const from = s.copy();
+      if (lossy) from.loss = quarterLost(run, s.now + 2 * MINUTE);
+      const end = finishEveryCase(from, next);
       if (end.stuck !== null) fail(`LIVE: ${end.stuck}`);
       finished += end.closed;
       actions.push(...end.actions);
@@ -281,5 +285,13 @@ export function liveAtEveryStep(from: number, count: number): void {
   it(`LIVE at every step: histories ${from} to ${from + count - 1}`, () => {
     const played = Array.from({ length: count }, (_, i) => play(from + i, "every step"));
     expect(played.reduce((sum, one) => sum + one.finished, 0)).toBeGreaterThan(count * 10);
+  }, 30_000);
+}
+
+/** SAFE and LIVE again, with one reading in four lost on the way to the gate. */
+export function lossyHistories(from: number, count: number): void {
+  it(`SAFE and LIVE with 25% of readings lost: histories ${from} to ${from + count - 1}`, () => {
+    const played = Array.from({ length: count }, (_, i) => play(from + i, "one random step", true));
+    expect(played.reduce((sum, one) => sum + one.finished, 0)).toBeGreaterThan(count / 2);
   }, 30_000);
 }

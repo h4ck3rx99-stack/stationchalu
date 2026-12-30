@@ -112,6 +112,7 @@ export function closeCase({ events, caseId, history, now }: CloseInput): CloseRe
     slots: facts.slots,
     verifyingSince: view.verifyingSince,
     slotChangedAt: view.slotChangedAt,
+    offlineIsTheFault: view.actingCause === "C10",
     now,
   });
   const actions = [...needed, ...measured.actions];
