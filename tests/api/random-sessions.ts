@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { HAZARD_ITEMS } from "../../core/safety";
 import { CAUSE_IDS, SLOT_NUMBERS } from "../../core/types";
+import { physicalView } from "../../core/sim";
 import type { Db } from "../../lib/db";
 import type { AppState } from "../../lib/engine";
+import { coreEvents, fromRow } from "../../lib/engine/events";
 import { Browser, MINUTE, SECOND, later, startServer, stopServer } from "./helpers";
 
 /** Small seeded generator (mulberry32), so a failure can be repeated from its run number. */
@@ -101,12 +103,19 @@ export function randomSessions(from: number, count: number): void {
           if (view.closedAt === null || closed.get(view.id) === view.closedAt) continue;
           closed.set(view.id, view.closedAt);
           closings += 1;
-          // A command may have broken something after the closing in the same request.
-          if (view.closedAt !== state.clock.simTime && state.clock.simTime - view.closedAt > 5 * SECOND) continue;
+          // The station exactly as it was when the case closed: a command in the
+          // same request may have moved a battery right after.
+          const id = b.cookie?.split("=")[1] ?? "";
+          const log = ((await db.loadSession(id, 0))?.events ?? []).map((row) => fromRow(row, id));
           const { closedAt } = view;
-          const young = state.simulator.faults.some((fault) => closedAt - fault.since < MINUTE);
+          const closing = log.findLast((event) => event.type === "case_closed" && event.caseId === view.id);
+          const then = coreEvents(log.filter((event) => event.seq <= (closing?.seq ?? 0)));
+          expect(closing, story).toMatchObject({ simTime: closedAt, actor: "gate" });
+          // A fault needs a while to show in the readings.
+          const young = then.some((event) => event.type === "fault_injected" && closedAt - event.simTime < MINUTE);
           if (young) continue;
-          for (const slot of view.slotsToVerify) expect(["charging", "full"], `${story} | slot ${slot}`).toContain(state.physical.slots[slot].light);
+          const seen = physicalView(then, state.station.id, closedAt);
+          for (const slot of view.slotsToVerify) expect(["charging", "full"], `${story} | slot ${slot}`).toContain(seen.slots[slot].light);
         }
         const paused = state.cases.some((view) => view.hazard.status === "active" || view.hazard.status === "asking");
         for (const view of state.cases) {
