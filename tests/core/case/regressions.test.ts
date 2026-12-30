@@ -1,5 +1,5 @@
 /**
- * Two real ways to close a case wrongly that once existed in this code.
+ * Real closing bugs that once existed in this code.
  * These tests are permanent. NEVER remove, skip or weaken them.
  */
 import { describe, expect, it } from "vitest";
@@ -122,7 +122,11 @@ describe("REGRESSION B2: no case may close while its station has an open hazard"
 
     s.do({ type: "assign_technician", technicianId: "tech-1", jobCardId: "job-1" }, "case-2");
     s.do({ type: "technician_sign_off", technicianId: "tech-1", note: null }, "case-2");
-    s.gate();
+    // Signed off, but slot 5 still reads over the hazard limit, so nothing may close yet.
+    expect(s.gate()).toMatchObject({ ok: true, gate: { passed: false, outcome: "needs_action", actions: [{ slot: 5, action: "make_safe" }] } });
+    expect(s.view().state).toBe("VERIFYING");
+    s.repair("C9", 5, "h");
+    s.wait(4 * MINUTE).gate();
     expect(s.view().state).toBe("CLOSED");
   });
 
@@ -160,5 +164,50 @@ describe("REGRESSION B2: no case may close while its station has an open hazard"
     t.do({ type: "report_hazard", trigger: "smoke", source: "report", slot: 1 }, "far");
     t.wait(4 * MINUTE).gate();
     expect(t.view().state).toBe("CLOSED");
+  });
+});
+
+/*
+ * B3. What went wrong: closing was judged in two places by slightly different
+ * rules. A battery that was out of service was put into another slot while the
+ * case was closed, and the case was reopened. closeCase said "passed" and
+ * returned a closing event, the fold rejected it, and the repaired case could
+ * NEVER close. Nothing told anyone what to do.
+ * Found by the evaluator in T4 review round 2.
+ * This test must never be removed.
+ */
+describe("REGRESSION B3: a repaired case must be able to close, or say what to do", () => {
+  const reopened = () => {
+    const s = new Session();
+    s.toTechnician("C7", [3]);
+    s.do({ type: "technician_sign_off", technicianId: "tech-1", note: null });
+    s.retire(3, "sim-battery-03");
+    s.place(3, "n1", 40);
+    s.wait(4 * MINUTE).gate();
+    expect(s.view().state).toBe("CLOSED");
+    s.wait(MINUTE).place(6, "sim-battery-03", 40);
+    s.wait(MINUTE).do({ type: "reopen", slots: [3], reportText: null, source: "partner" });
+    s.tapFixed();
+    s.wait(4 * MINUTE);
+    return s;
+  };
+
+  it("returns no closing event, and says which battery to take out of which slot", () => {
+    const s = reopened();
+    const result = s.gate();
+    expect(result).toMatchObject({
+      ok: true,
+      events: [],
+      gate: { passed: false, outcome: "needs_action", actions: [{ slot: 6, action: "remove_retired_battery", batteryId: "sim-battery-03" }] },
+    });
+    expect(result.ok && result.gate?.actions[0].message).toBe("Take battery sim-battery-03 out of slot 6. It is out of service.");
+    expect(s.view()).toMatchObject({ state: "VERIFYING", rejected: [] });
+  });
+
+  it("closes once that is done", () => {
+    const s = reopened();
+    s.remove(6, "sim-battery-03");
+    s.gate();
+    expect(s.view()).toMatchObject({ state: "CLOSED", rejected: [] });
   });
 });

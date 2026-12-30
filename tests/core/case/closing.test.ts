@@ -136,6 +136,70 @@ describe("closeCase", () => {
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] extends object ? Mutable<T[K]> : T[K] };
 
+describe("hazards seen or reported anywhere at the station", () => {
+  it.each([null, 5] as const)("a hazard reported on slot %s decides what is verified", (slot) => {
+    const s = new Session();
+    s.wait(MINUTE).report([3]);
+    s.do({ type: "report_hazard", trigger: "smoke", source: "report", slot });
+    expect(s.view().plan.slots).toEqual(slot === null ? [1, 2, 3, 4, 5, 6, 7, 8] : [3, 5]);
+  });
+
+  it("a hazard question answered Yes names no slot, so every slot is verified", () => {
+    const s = new Session();
+    s.wait(MINUTE).report([3]);
+    s.do({ type: "ask_hazard_question" });
+    s.do({ type: "answer_hazard_question", answer: "yes" });
+    expect(s.view().plan.slots).toHaveLength(8);
+  });
+
+  it.each([
+    ["battery at 60", { batteryTemp: 60 }, false],
+    ["battery at 59.9", { batteryTemp: 59.9 }, true],
+    ["charger at 85", { chargerTemp: 85 }, false],
+    ["charger at 84.9", { chargerTemp: 84.9 }, true],
+  ])("an untested slot with a %s: closing allowed is %s", (_name, hot, allowed) => {
+    const s = readyToClose();
+    const readings = history(s).map((r) => ({ ...r, slots: { ...r.slots, 6: { ...r.slots[6], ...hot } } }));
+    const result = closeCase({ events: s.events, caseId: CASE, history: readings, now: s.now });
+    expect(result.event !== null).toBe(allowed);
+    if (!allowed) {
+      expect(result.report).toMatchObject({ outcome: "needs_action", actions: [{ slot: 6, action: "make_safe" }] });
+      expect(result.report?.conditions.temperatures_normal.status).toBe("fail");
+    }
+  });
+
+  it("a hot reading that then goes silent still blocks while it is fresh, and never blames the fix", () => {
+    const s = readyToClose();
+    const readings = history(s).map((r) => ({
+      ...r,
+      slots: { ...r.slots, 6: { ...r.slots[6], batteryTemp: r.readAt <= s.now - 20 * SECOND ? 70 : null } },
+    }));
+    expect(closeCase({ events: s.events, caseId: CASE, history: readings, now: s.now }).event).toBeNull();
+    s.wait(20 * MINUTE);
+    const still = history(s).map((r) => ({ ...r, slots: { ...r.slots, 6: { ...r.slots[6], batteryTemp: 70 } } }));
+    expect(closeCase({ events: s.events, caseId: CASE, history: still, now: s.now }).report?.outcome).toBe("needs_action");
+  });
+});
+
+it("a slot whose battery charge cannot be read asks for another battery", () => {
+  const s = new Session();
+  s.wait(MINUTE).report([3]);
+  s.place(3, "mystery", null);
+  s.tapFixed();
+  s.wait(4 * MINUTE);
+  expect(close(s)).toMatchObject({ event: null, report: { outcome: "needs_action", actions: [{ slot: 3, action: "replace_unreadable_battery" }] } });
+});
+
+it("knows a battery is out of service even if another case retired it", () => {
+  const s = new Session();
+  s.wait(MINUTE).retire(5, "sim-battery-05");
+  s.wait(MINUTE).toTechnician("C6", [3]);
+  s.place(6, "sim-battery-05", 40);
+  s.do({ type: "partner_says_fixed", slot: 3, note: null });
+  s.wait(4 * MINUTE);
+  expect(close(s)).toMatchObject({ event: null, report: { actions: [{ slot: 6, action: "remove_retired_battery" }] } });
+});
+
 describe("forged case_closed events", () => {
   const forge = (change: (event: Mutable<CaseClosedEvent>, s: Session) => void) => {
     const s = readyToClose();

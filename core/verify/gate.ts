@@ -6,6 +6,7 @@
 import {
   GATE_CONDITION_IDS,
   GATE_HOLD_SIM_MS,
+  SLOT_NUMBERS,
   NO_ERROR_CODE,
   SOC_FULL_PERCENT,
   THRESHOLDS,
@@ -71,7 +72,16 @@ export interface GateFailure {
 /** Something a person must do before the gate can pass. */
 export interface GateAction {
   readonly slot: SlotNumber | null;
-  readonly action: "insert_battery" | "replace_full_battery" | "retire_bad_battery" | "remove_retired_battery";
+  readonly action:
+    | "insert_battery"
+    | "replace_full_battery"
+    | "replace_unreadable_battery"
+    | "retire_bad_battery"
+    | "remove_retired_battery"
+    | "make_safe"
+    | "sign_off_hazard";
+  /** The battery to act on, if it is known and matters. */
+  readonly batteryId: string | null;
   readonly message: string;
 }
 
@@ -307,13 +317,18 @@ function batteryChangedAt(readings: readonly StationReading[], slots: readonly S
 
 function batteryAction(slot: SlotReading): GateAction | null {
   if (slot.status === null && slot.soc === null) return null;
+  const batteryId = slot.battery?.id ?? null;
   if (isFull(slot)) {
-    return { slot: slot.slot, action: "replace_full_battery",
+    return { slot: slot.slot, action: "replace_full_battery", batteryId,
       message: `Slot ${slot.slot} holds a full battery. Put in a battery that is not full.` };
   }
   if (slot.battery === null) {
-    return { slot: slot.slot, action: "insert_battery",
+    return { slot: slot.slot, action: "insert_battery", batteryId,
       message: `Slot ${slot.slot} is empty. Put in a battery that is not full.` };
+  }
+  if (socOf(slot) === null) {
+    return { slot: slot.slot, action: "replace_unreadable_battery", batteryId,
+      message: `The charge of the battery in slot ${slot.slot} cannot be read. Put in another battery that is not full.` };
   }
   return null;
 }
@@ -371,6 +386,36 @@ function failuresBefore(readings: readonly StationReading[], slots: readonly Slo
     .map(({ id, slot, finding }) => ({
       id, slot, finding: { ...finding, message: `${finding.message} Read just before this check began.` },
     }));
+}
+
+/**
+ * Slots that are not under test but were over a hazard limit in a reading that
+ * is still fresh. Nothing at the station may close then. A hot slot that goes
+ * silent stays hot until its last reading is stale.
+ */
+function hotElsewhere(readings: readonly StationReading[], slots: readonly SlotNumber[], now: SimTime): Found[] {
+  return SLOT_NUMBERS.filter((slot) => !slots.includes(slot)).flatMap((number): Found[] => {
+    for (const reading of [...readings].reverse()) {
+      const slot = reading.slots[number];
+      const seenAt = finite(slot.lastSeen);
+      if (now - reading.readAt > THRESHOLDS.staleAfterMs) break;
+      if (seenAt === null || seenAt > reading.readAt || now - seenAt > THRESHOLDS.staleAfterMs) continue;
+      const battery = finite(slot.batteryTemp);
+      const charger = finite(slot.chargerTemp);
+      const hot = (what: string, temp: number, limit: number): Found[] => [
+        { id: "temperatures_normal", slot: number,
+          finding: { status: "fail", measured: temp, unit: "°C",
+            message: `Slot ${number}: ${what} is at ${round1(temp)} °C; the hazard limit is ${limit} °C.` } },
+      ];
+      if (battery !== null && battery >= THRESHOLDS.batteryHazardTempC) {
+        return hot("battery", battery, THRESHOLDS.batteryHazardTempC);
+      }
+      if (charger !== null && charger >= THRESHOLDS.chargerCriticalTempC) {
+        return hot("charger", charger, THRESHOLDS.chargerCriticalTempC);
+      }
+    }
+    return [];
+  });
 }
 
 const RANK: Readonly<Record<GateConditionStatus, number>> = { fail: 2, unknown: 1, pass: 0 };
@@ -482,6 +527,8 @@ export function evaluateGate(input: GateInput): GateReport {
   }
 
   if (times.length === 0) found.push(...failuresBefore(readings, slots, now));
+  const hot = hotElsewhere(readings, slots, now);
+  found.push(...hot);
 
   const condition = (id: GateConditionId): GateConditionResult => {
     const mine = found.filter((item) => item.id === id).map((item) => item.finding);
@@ -502,10 +549,15 @@ export function evaluateGate(input: GateInput): GateReport {
   };
 
   const passed = GATE_CONDITION_IDS.every((id) => conditions[id].status === "pass");
-  const actions =
-    latest === undefined || !isFresh(latest, floor)
+  const actions: GateAction[] = [
+    ...hot.map(({ slot }): GateAction => ({
+      slot, action: "make_safe", batteryId: null,
+      message: `Slot ${slot} is dangerously hot. Keep away and do not touch it; a technician must make it safe.`,
+    })),
+    ...(latest === undefined || !isFresh(latest, floor)
       ? []
-      : slots.flatMap((slot) => batteryAction(latest.reading.slots[slot]) ?? []);
+      : slots.flatMap((slot) => batteryAction(latest.reading.slots[slot]) ?? [])),
+  ];
 
   const elapsed = now - floor;
   let outcome: GateOutcome = "waiting";

@@ -1,7 +1,7 @@
-import type { CauseId, SlotNumber, StationEvent } from "../../../core/types";
+import type { CauseId, SlotNumber, StationEvent, StationReading } from "../../../core/types";
 import { foldCase, reportFailure, transition, type CaseView, type Command, type FailureRoute, type NewEvent, type TransitionResult } from "../../../core/case";
 import type { CommandBody } from "../../../core/case/transition";
-import { DEFAULT_STATION_ID, readHistory } from "../../../core/sim";
+import { DEFAULT_STATION_ID, SIM_READ_GRID_MS, readHistory } from "../../../core/sim";
 
 export const STATION = DEFAULT_STATION_ID;
 export const SESSION = "s1";
@@ -20,6 +20,14 @@ export class Session {
     this.add({ type: "session_started", seed, serverTime: 0, speed: 1 });
   }
 
+  /** An independent copy, to try out what would happen next. */
+  copy(): Session {
+    const other = new Session();
+    other.events = [...this.events];
+    other.now = this.now;
+    other.past = new Map(this.past);
+    return other;
+  }
   append(events: readonly NewEvent[]): void {
     for (const event of events) this.events.push({ ...event, seq: this.events.length + 1 } as StationEvent);
   }
@@ -42,6 +50,9 @@ export class Session {
   }
   retire(slot: SlotNumber | null, batteryId: string): void {
     this.add({ type: "battery_taken_out_of_service", stationId: STATION, slot, batteryId, reason: null });
+  }
+  remove(slot: SlotNumber, batteryId: string): void {
+    this.add({ type: "battery_removed", stationId: STATION, slot, batteryId });
   }
   report(slots: SlotNumber[], caseId = CASE): void {
     this.append([{ type: "case_reported", actor: "partner", simTime: this.now, sessionId: SESSION, caseId,
@@ -86,11 +97,27 @@ export class Session {
     if (!result.ok) throw new Error(`${body.type} refused: ${result.reason}`);
     return result;
   }
+  /**
+   * readHistory up to now. New events are never dated before now, so a reading
+   * from before now can never change: each is computed once and kept.
+   */
+  private history(from: number): StationReading[] {
+    const readings: StationReading[] = [];
+    for (let at = Math.ceil(from / SIM_READ_GRID_MS) * SIM_READ_GRID_MS; at <= this.now; at += SIM_READ_GRID_MS) {
+      const known = this.past.get(at);
+      const reading = known ?? readHistory(this.events, STATION, at, at)[0];
+      if (at < this.now) this.past.set(at, reading);
+      readings.push(reading);
+    }
+    return readings;
+  }
+  private past = new Map<number, StationReading>();
+
   gate(caseId = CASE): TransitionResult {
     // Half a minute from before verification began, so the gate can explain a refusal at once.
     const from = Math.max(0, (this.view(caseId).verifyingSince ?? this.now) - 30 * SECOND);
     // The gate judges the latest 3 minutes, so 4 are enough however long it has been.
-    const history = readHistory(this.events, STATION, Math.max(from, this.now - 4 * MINUTE), this.now);
+    const history = this.history(Math.max(from, this.now - 4 * MINUTE));
     return this.try({ type: "run_gate", history }, caseId);
   }
   /** Reported, diagnosed and handed to a technician for this cause. */

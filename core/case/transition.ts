@@ -253,13 +253,13 @@ export function transition(view: CaseView, command: Command): TransitionResult {
 
     case "run_gate": {
       if (state !== "VERIFYING") return wrongState();
-      if (view.blockedByHazardIn !== null) {
-        return refuse("hazard_open", `A hazard is open in ${view.blockedByHazardIn} at the same station.`);
-      }
-      const { event, report, problem } = closeCase({
+      const { event, report, problem, hazardOpen, actions } = closeCase({
         events: view.events, caseId: view.caseId, history: command.history, now,
       });
-      if (report === null) return refuse("not_allowed", problem ?? "The gate could not run.");
+      if (report === null) {
+        const reason = [problem ?? "The gate could not run.", ...actions.map((action) => action.message)].join(" ");
+        return refuse(hazardOpen ? "hazard_open" : "not_allowed", reason);
+      }
       const result: NewEvent = { ...base, type: "gate_result", actor: "gate", result: toGateResult(report) };
       if (event !== null) return accept([result, event], report);
       if (report.outcome !== "failed") return accept([], report);
