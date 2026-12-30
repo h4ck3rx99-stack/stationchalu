@@ -1,0 +1,25 @@
+{
+ "permissions": {
+  "allow": [
+   "command(regex:node( .*)?)",
+   "command(regex:npx (tsc|vitest)( .*)?)",
+   "command(regex:(Get-Content|Get-ChildItem|Select-String|Test-Path|Get-FileHash)( .*)?)",
+   "read_file(C:\\hacksmart\\heldout)",
+   "write_file(C:\\hacksmart\\heldout)",
+   "edit_file(C:\\hacksmart\\heldout)",
+   "write_file(C:\\hacksmart\\stationchalu\\.team\\runs\\T10)"
+  ],
+  "deny": [
+   "command(regex:.*\\bgit(\\.exe)?\\b.*\\b(push|commit|reset|rebase|merge|clean|config|remote|show|log|diff)\\b.*)",
+   "command(regex:.*\\bgh(\\.exe)?\\b.*)",
+   "command(regex:.*(diagnose|core[\\\\/]sim|EXPLAIN).*)",
+   "command(regex:.*(^|[\\s;&|(])(rm|del|rmdir|Remove-Item)\\s.*)",
+   "read_file(C:\\hacksmart\\wt\\evaluator2\\core\\diagnose)",
+   "read_file(C:\\hacksmart\\wt\\evaluator2\\core\\sim)",
+   "read_file(C:\\hacksmart\\wt\\evaluator2\\tests\\core\\diagnose)",
+   "read_file(C:\\hacksmart\\wt\\evaluator2\\EXPLAIN.md)",
+   "write_file(C:\\hacksmart\\wt\\evaluator2)",
+   "edit_file(C:\\hacksmart\\wt\\evaluator2)"
+  ]
+ }
+}
