@@ -15,9 +15,12 @@
 | T8, T11 | Wait for Aayush |
 
 ## To resume
-- Overnight, 31 Dec: nothing is pushed, because each push asks Aayush for approval. Work is on local branches; reviewed work is merged into the local branch `night`.
-- Order: T2 and T4, swap-check follow-up, T6, T7, T10, T9. T8 and T11 wait for Aayush.
-- Briefs and reports are in `.team/runs/<task>/` on the build PC.
-- Morning: push branches, wait for CI, merge the PRs in order.
+Paused about 3:25 AM on 31 Dec at the Claude usage limit. Restart planned for 4:35 AM.
+1. T6 round 2 (`t6-api`, builder2): stopped by the limit, unfinished. Tell it to continue `.team/runs/T6/builder-r2.md`, then review and evaluate.
+2. `t4-followups` (69c9123): built. The reviewer has it; the evaluator still has to do its part of `.team/runs/T4b/check-r1.md`.
+3. `t10-eval` (4359879): reviewer approved. Merge into `night`, then wait for the held-out file and its hash, and only then score.
+4. Then T7 (brief ready), the T10 score, T9, and `brain/Morning-Report.md`.
+
+Nothing is pushed tonight, because each push asks Aayush for approval. Reviewed work goes into the local branch `night`. In the morning: push branches, wait for CI, merge the PRs in order.
 
 Back to [[Home]].
