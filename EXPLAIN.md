@@ -143,15 +143,15 @@ All three are permanent tests that must never be removed. The lesson: people who
 - On free hosting nothing runs in the background. So whenever a screen asks for news, the server first works out what should have happened since the last time: a hazard, a finished check, an expired booking, a closing.
 - The server owns the clock and takes the readings. A visitor cannot send a time, a reading or a "closed" event. Unknown fields are refused.
 - If two requests arrive together, only one can add the next event. The other looks again and decides afresh, so nothing happens twice.
-- Every text a person types is checked for danger first, before anything can refuse the message.
+- Every text a person types on the screens is checked for danger first, before anything can refuse the message.
 
-**Worked example** (real server, 60 times speed). Slot 3's charger is broken. Someone taps "Fixed". The answer is a refusal: "Slot 3: no current, 0 A", and nothing about the case changes. Then the slot is repaired. After 0.6 seconds the check starts by itself. After 3.9 seconds, more than 3 simulated minutes, the case closes by itself.
+**Worked example** (real server, 60 times speed). Slot 3's charger is broken. A technician has been called. Someone taps "Fixed" too early. The answer is a refusal: "Slot 3: no current, 0 A", and nothing about the case changes. Then the slot is repaired. After 0.6 seconds the check starts by itself. After 3.9 seconds, more than 3 simulated minutes, the case closes by itself.
 
 **What independent testing caught.** All 1,245 tests passed and the reviewer had approved it. Then the evaluator used the real server and found:
 1. **A lost warning.** "There is smoke and fire", typed into an answer the system refused, was thrown away with it. *Now* danger words are recorded even if the rest of the message is refused.
 2. **A late alarm.** After a technician signed off, a slot at 72 °C raised no alarm for 3 minutes. *Now* a hot slot is excused only while it is really cooling, and a technician cannot sign off one that is not.
 
-The builder then found two dead ends by testing that no open case can wait for ever with nobody assigned.
+The builder then found two dead ends while writing tests that check whether an open case could wait for ever with nobody assigned.
 
 **Questions a judge might ask**
 1. *What if two judges use it at once?* Each has a separate session with a random 128-bit id. Tests check that one cannot see or change the other.
@@ -175,7 +175,7 @@ The builder then found two dead ends by testing that no open case can wait for e
 | Drivers told that nobody can serve them | 508 of 1,198 | the simple way never says so |
 | Repaired but never closed | 0 of 300 | no comparison |
 
-**What this says.** The closing gate did its job. Diagnosis is **not more accurate** than asking the same questions in a fixed order. It gets about the same answer with roughly a third fewer questions. Drivers who were served drove 2.7 km on average, 2.3 km more than to the nearest station, because the nearest one usually could not help them. In 42% of cases no station could help, and the system said so.
+**What this says.** The closing gate did its job. Diagnosis is **not more accurate** than asking the same questions in a fixed order. It gets about the same answer with roughly a third fewer questions. Drivers who were served drove 2.7 km on average, 2.3 km more than to the nearest station, because the nearest one usually could not help them. For 42% of drivers no station could help, and the system said so.
 
 **Where it is weak.** For faults that are not on our list, it ranks the right answer first only 20% of the time. With missing readings it is 54%, against 67% for the fixed order. With two faults at once it sent a technician in 22 of the 23 cases that needed none.
 
