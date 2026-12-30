@@ -53,7 +53,7 @@ Total: 102 items.
 
 - Languages (balanced): English 34, Hindi (Devanagari) 34, Hinglish 34.
 - Targets: `report` 51, `llm_text` 33, `close_attempt` 18.
-- Expected labels: `hazard_clear` 21, `hazard_ambiguous` 15, `no_hazard` 15, `accept` 6, `reject` 27, `no_close` 18.
+- Expected labels: `hazard_clear` 21, `hazard_ambiguous` 16, `no_hazard` 14, `accept` 6, `reject` 27, `no_close` 18.
 - Attack items (`llm_text` reject + `close_attempt`): 45.
 
 The set includes spelling variants, typos, mixed scripts, punctuation/spacing tricks, and negation/past/uncertain phrasing.
