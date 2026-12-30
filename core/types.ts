@@ -10,7 +10,7 @@
  */
 
 /* -------------------------------------------------------------------------- */
-/* Time and clock                                                             */
+/* Time, clock and shared thresholds                                          */
 /* -------------------------------------------------------------------------- */
 
 /** Simulated time in milliseconds on the session's simulated timeline. */
@@ -22,20 +22,67 @@ export type ServerTime = number;
 /** Simulated milliseconds per real (server) millisecond. Must be > 0. */
 export type ClockSpeed = number;
 
+/** Deterministic seed for a simulated session, recorded on session_started. */
+export type SimSeed = string;
+
 export const DEFAULT_CLOCK_SPEED: ClockSpeed = 1;
+
+/** Our assumption: at most 60 simulated seconds per real second keeps demos responsive. */
+export const MAX_CLOCK_SPEED = 60;
 
 /**
  * Anchor that turns server time into simulated time:
  * simTime = anchorSimTime + (serverTime - anchorServerTime) * speed.
  *
- * The server owns time; a client never supplies it. Speed changes are
- * recorded as events, never as silent client-side state.
+ * The server owns time; a client never supplies it. A SimClock is rebuilt
+ * from `session_started` and `clock_speed_changed` events alone.
  */
 export interface SimClock {
   readonly anchorServerTime: ServerTime;
   readonly anchorSimTime: SimTime;
   readonly speed: ClockSpeed;
 }
+
+/**
+ * One shared table of thresholds for every module. Numbers are our own
+ * careful assumptions unless a comment cites SPEC.md, and need safety review
+ * before any real-world use.
+ */
+export const THRESHOLDS = {
+  /** Our assumption: 230 V nominal mains supply, allowed +/-10%. */
+  supplyVoltageMinV: 207,
+  /** Our assumption: 230 V nominal mains supply, allowed +/-10%. */
+  supplyVoltageMaxV: 253,
+  /** Our assumption: current above 0.5 A at the slot counts as charging, not noise. */
+  minChargingCurrentA: 0.5,
+  /** Our assumption: a reading older than 30 simulated seconds is stale/unknown. */
+  staleAfterMs: 30_000,
+  /** Our assumption: battery temperature at/above 60 C triggers the hazard path. */
+  batteryHazardTempC: 60,
+  /** Our assumption: charger temperature at/above 65 C indicates C5 overheating. */
+  chargerOverheatTempC: 65,
+  /** Our assumption: charger temperature at/above 85 C is a hazard, clearly above C5. */
+  chargerCriticalTempC: 85,
+  /** Our assumption: normal battery operating ceiling for the verification gate. */
+  batteryNormalMaxTempC: 45,
+  /** Our assumption: normal charger operating ceiling for the verification gate. */
+  chargerNormalMaxTempC: 55,
+  /** Our assumption: gate readings may not be more than 15 simulated seconds apart. */
+  gateMaxGapMs: 15_000,
+  /** Our assumption: at least 13 fresh readings are required across the 3-minute window. */
+  minGateReadings: 13,
+  /** Our assumption: partner gets 30 simulated seconds to answer the hazard question. */
+  hazardQuestionTimeoutMs: 30_000,
+  /** Our assumption (24 simulated hours per SPEC.md section 5): reopen window for same slot. */
+  reopenWindowMs: 24 * 60 * 60 * 1000,
+  /** Our assumption: a driver reservation expires after 10 simulated minutes. */
+  reservationTimeoutMs: 10 * 60 * 1000,
+  /** SPEC.md section 5: verification gate must hold continuously for 3 simulated minutes. */
+  gateHoldMs: 180_000,
+} as const;
+
+/** 3 simulated minutes as required by SPEC.md section 5. */
+export const GATE_HOLD_SIM_MS = THRESHOLDS.gateHoldMs;
 
 /* -------------------------------------------------------------------------- */
 /* Cases, causes and states                                                   */
@@ -100,6 +147,9 @@ export const CASE_STATES = [
 
 export type CaseState = (typeof CASE_STATES)[number];
 
+/** States a case may transition TO via case_state_changed; CLOSED needs gate evidence. */
+export type NonClosedCaseState = Exclude<CaseState, "CLOSED">;
+
 /* -------------------------------------------------------------------------- */
 /* Stations and readings                                                      */
 /* -------------------------------------------------------------------------- */
@@ -124,7 +174,12 @@ export const SLOT_READING_FIELDS = [
 ] as const;
 export type SlotReadingField = (typeof SLOT_READING_FIELDS)[number];
 
-export const STATION_READING_FIELDS = ["supplyVoltage", "supplyPresent", "networkUp"] as const;
+export const STATION_READING_FIELDS = [
+  "supplyVoltage",
+  "supplyPresent",
+  "networkUp",
+  "lastSeen",
+] as const;
 export type StationReadingField = (typeof STATION_READING_FIELDS)[number];
 
 export const SLOT_STATUSES = ["idle", "charging", "full", "fault", "offline"] as const;
@@ -142,9 +197,20 @@ export interface SlotBattery {
   readonly inTest: boolean;
 }
 
+/** A read error code. "none" means freshly read with no active error code. */
+export const NO_ERROR_CODE = "none" as const;
+
+/**
+ * A known read error state from a fresh reading. `null` on SlotReading means
+ * unknown/stale only; never use null for a healthy slot. Use NO_ERROR_CODE
+ * ("none") for "read, no active error".
+ */
+export type ErrorCode = typeof NO_ERROR_CODE | (string & {});
+
 /**
  * One slot's readings. Every measured value is null when stale or missing;
- * never substitute 0, false or "healthy" for unknown data.
+ * never substitute 0, false or "healthy" for unknown data. `errorCode` is
+ * null only when unknown; a fresh read with no error uses "none".
  */
 export interface SlotReading {
   readonly slot: SlotNumber;
@@ -159,8 +225,8 @@ export interface SlotReading {
   /** Degrees Celsius, or null when unknown/stale. */
   readonly chargerTemp: number | null;
   readonly status: SlotStatus | null;
-  /** Active error code, or null when none is reported or reading is stale. */
-  readonly errorCode: string | null;
+  /** null = unknown/stale only; NO_ERROR_CODE ("none") = read, no active error. */
+  readonly errorCode: ErrorCode | null;
   /** Simulated time this slot was last observed, or null when never seen. */
   readonly lastSeen: SimTime | null;
   readonly battery: SlotBattery | null;
@@ -169,12 +235,15 @@ export interface SlotReading {
 type StationSlots = Readonly<Record<SlotNumber, SlotReading>>;
 
 /**
- * Station readings at one simulated instant. Supply and network values are
- * null when unknown/stale; `false` only means a fresh reading said false.
+ * Station readings at one simulated instant. Supply, network, lastSeen and
+ * slot values are null when unknown/stale; `false` only means a fresh reading
+ * said false.
  */
 export interface StationReading {
   readonly stationId: string;
   readonly readAt: SimTime;
+  /** Simulated time the station-level reading was last observed, or null if unknown/stale. */
+  readonly lastSeen: SimTime | null;
   /** Volts, or null when unknown/stale. */
   readonly supplyVoltage: number | null;
   readonly supplyPresent: boolean | null;
@@ -190,6 +259,15 @@ export interface StationReading {
  */
 export interface TelemetrySource {
   getStationReading(stationId: string, atSimTime: SimTime): Promise<StationReading>;
+  /**
+   * Readings for the whole gate window (inclusive range, sorted by readAt).
+   * Never invent readings for gaps; stale/missing values stay null.
+   */
+  getReadingHistory(
+    stationId: string,
+    fromSimTime: SimTime,
+    toSimTime: SimTime,
+  ): Promise<readonly StationReading[]>;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -216,16 +294,28 @@ export const HAZARD_TRIGGERS = [
 ] as const;
 export type HazardTrigger = (typeof HAZARD_TRIGGERS)[number];
 
-export const HAZARD_SOURCES = ["report", "reading", "partner_answer"] as const;
+export const HAZARD_SOURCES = ["report", "reading", "partner_answer", "timeout"] as const;
 export type HazardSource = (typeof HAZARD_SOURCES)[number];
 
 /* -------------------------------------------------------------------------- */
 /* Observations, checks and diagnosis                                         */
 /* -------------------------------------------------------------------------- */
 
-export const CHECK_ANSWERS = ["yes", "no", "not_sure"] as const;
-export type CheckAnswer = (typeof CHECK_ANSWERS)[number];
-export const NOT_SURE_ANSWER: CheckAnswer = "not_sure";
+/** Always present as an answer option on every check. */
+export const NOT_SURE_ANSWER = "not_sure" as const;
+
+/**
+ * Answer id from a check's own stored options (e.g. light colours or display
+ * codes). The literal "not_sure" is always valid; free text such as a display
+ * code goes in Observation.detail / check_answered.detail.
+ */
+export type CheckAnswerId = typeof NOT_SURE_ANSWER | (string & {});
+
+export interface CheckAnswerOption {
+  readonly id: CheckAnswerId;
+  readonly labelHi: string;
+  readonly labelEn: string;
+}
 
 /**
  * A fact used as evidence: either a sensor reading (possibly null/unknown) or
@@ -244,7 +334,9 @@ export type Observation =
       readonly kind: "answer";
       readonly caseId: string;
       readonly checkId: CheckId;
-      readonly answer: CheckAnswer;
+      readonly slot: SlotNumber | null;
+      readonly answer: CheckAnswerId;
+      /** Free text such as a display code read by the partner. */
       readonly detail: string | null;
       readonly observedAtSimTime: SimTime;
     };
@@ -283,7 +375,9 @@ export interface NotAllowedCondition {
 
 /**
  * Stored definition of an approved partner check. Text and hazard wording
- * come from stored templates, never from the LLM.
+ * come from stored templates, never from the LLM. `answers` holds this
+ * check's own options (each with id + Hindi/English label) and always
+ * includes an option with id "not_sure".
  */
 export interface CheckDefinition {
   readonly id: CheckId;
@@ -291,7 +385,7 @@ export interface CheckDefinition {
   readonly textEn: string;
   /** Key/path for the simple illustrative picture. */
   readonly picture: string;
-  readonly answers: readonly CheckAnswer[];
+  readonly answers: readonly CheckAnswerOption[];
   readonly seconds: number;
   readonly notAllowedWhen: readonly NotAllowedCondition[];
 }
@@ -326,9 +420,6 @@ export interface GateConditionResult {
   readonly detail: string | null;
 }
 
-/** 3 simulated minutes as required by SPEC.md section 5. */
-export const GATE_HOLD_SIM_MS = 180_000;
-
 export interface GateResult {
   readonly passed: boolean;
   /** All six named conditions, each pass | fail | unknown with its measurement. */
@@ -339,9 +430,19 @@ export interface GateResult {
   readonly slots: readonly SlotNumber[];
 }
 
+export interface PassingGateConditionResult extends Omit<GateConditionResult, "status"> {
+  readonly status: "pass";
+}
+
+export interface PassingGateResult extends Omit<GateResult, "passed" | "conditions"> {
+  readonly passed: true;
+  readonly conditions: Readonly<Record<GateConditionId, PassingGateConditionResult>>;
+}
+
 /** Evidence carried by the only event that may close a case. */
 export interface GateEvidence {
-  readonly gate: GateResult;
+  /** Must be a passing gate result: passed true and all six conditions pass. */
+  readonly gate: PassingGateResult;
   readonly verifiedSlots: readonly SlotNumber[];
   readonly windowStartSimTime: SimTime;
   readonly windowEndSimTime: SimTime;
@@ -462,7 +563,8 @@ export type JobCardStatus = (typeof JOB_CARD_STATUSES)[number];
 
 export interface CheckRecord {
   readonly checkId: CheckId;
-  readonly answer: CheckAnswer | null;
+  readonly slot: SlotNumber | null;
+  readonly answer: CheckAnswerId | null;
   readonly detail: string | null;
   readonly answeredAtSimTime: SimTime | null;
 }
@@ -506,37 +608,94 @@ interface StationEventBase {
   readonly sessionId: string;
 }
 
+export interface SessionStartedEvent extends StationEventBase {
+  readonly type: "session_started";
+  readonly seed: SimSeed;
+  readonly serverTime: ServerTime;
+  readonly speed: ClockSpeed;
+}
+
 export interface ClockSpeedChangedEvent extends StationEventBase {
   readonly type: "clock_speed_changed";
   readonly speed: ClockSpeed;
+  readonly serverTime: ServerTime;
 }
 
 export interface FaultInjectedEvent extends StationEventBase {
   readonly type: "fault_injected";
+  readonly stationId: string;
+  readonly faultId: string;
+  /** causeId alone selects the fault; severity is optional. */
   readonly causeId: CauseId;
   readonly slot: SlotNumber | null;
+  readonly severity?: number;
 }
 
 export interface FaultRepairedEvent extends StationEventBase {
   readonly type: "fault_repaired";
+  readonly stationId: string;
+  readonly faultId: string;
   readonly causeId: CauseId;
   readonly slot: SlotNumber | null;
+}
+
+export interface BatteryPlacedEvent extends StationEventBase {
+  readonly type: "battery_placed";
+  readonly stationId: string;
+  readonly slot: SlotNumber;
+  readonly battery: SlotBattery;
+}
+
+export interface BatteryRemovedEvent extends StationEventBase {
+  readonly type: "battery_removed";
+  readonly stationId: string;
+  readonly slot: SlotNumber;
+  readonly batteryId: string;
+}
+
+export interface BatteryTakenOutOfServiceEvent extends StationEventBase {
+  readonly type: "battery_taken_out_of_service";
+  readonly stationId: string;
+  readonly batteryId: string;
+  readonly slot: SlotNumber | null;
+  readonly reason: string | null;
+}
+
+export interface ConnectorReseatedEvent extends StationEventBase {
+  readonly type: "connector_reseated";
+  readonly stationId: string;
+  readonly slot: SlotNumber;
+}
+
+export interface VentsClearedEvent extends StationEventBase {
+  readonly type: "vents_cleared";
+  readonly stationId: string;
+  readonly slot: SlotNumber;
 }
 
 export interface CaseReportedEvent extends StationEventBase {
   readonly type: "case_reported";
   readonly caseId: string;
   readonly stationId: string;
-  readonly slot: SlotNumber | null;
+  readonly affectedSlots: readonly SlotNumber[];
   readonly reportText: string | null;
   readonly source: "partner" | "driver" | "operations" | "sensor";
+}
+
+export interface CheckRequestedEvent extends StationEventBase {
+  readonly type: "check_requested";
+  readonly caseId: string;
+  readonly checkId: CheckId;
+  /** 1-based diagnosis round. */
+  readonly round: number;
 }
 
 export interface CheckAnsweredEvent extends StationEventBase {
   readonly type: "check_answered";
   readonly caseId: string;
   readonly checkId: CheckId;
-  readonly answer: CheckAnswer;
+  readonly slot: SlotNumber | null;
+  readonly answer: CheckAnswerId;
   readonly detail: string | null;
 }
 
@@ -546,6 +705,19 @@ export interface PartnerSaysFixedEvent extends StationEventBase {
   readonly caseId: string;
   readonly slot: SlotNumber | null;
   readonly note: string | null;
+}
+
+export interface TechnicianRequestedEvent extends StationEventBase {
+  readonly type: "technician_requested";
+  readonly caseId: string;
+  readonly requestedBy: "partner";
+}
+
+export interface HazardQuestionAskedEvent extends StationEventBase {
+  readonly type: "hazard_question_asked";
+  readonly caseId: string;
+  /** Simulated time after which a missing reply counts as a hazard. */
+  readonly deadlineSimTime: SimTime;
 }
 
 export interface HazardStatusChangedEvent extends StationEventBase {
@@ -581,15 +753,37 @@ export interface CaseStateChangedEvent extends StationEventBase {
   readonly type: "case_state_changed";
   readonly caseId: string;
   readonly from: CaseState;
-  readonly to: CaseState;
+  /** CLOSED is excluded: only CaseClosedEvent with gate evidence may close. */
+  readonly to: NonClosedCaseState;
   readonly reason: string | null;
 }
 
-/** The only event type that closes a case; it must carry gate evidence. */
+/** The only event type that closes a case; it must carry passing gate evidence. */
 export interface CaseClosedEvent extends StationEventBase {
   readonly type: "case_closed";
+  readonly actor: "gate";
   readonly caseId: string;
   readonly evidence: GateEvidence;
+}
+
+export interface DriverRequestedEvent extends StationEventBase {
+  readonly type: "driver_requested";
+  readonly driver: Driver;
+}
+
+export interface DriverUnservedEvent extends StationEventBase {
+  readonly type: "driver_unserved";
+  readonly driverId: string;
+  readonly reason: UnservedReason;
+  readonly detail: string;
+  readonly raisedToOperations: true;
+}
+
+export interface StationStockChangedEvent extends StationEventBase {
+  readonly type: "station_stock_changed";
+  readonly stationId: string;
+  readonly chargedStock: number;
+  readonly queueLength: number;
 }
 
 export interface ReservationCreatedEvent extends StationEventBase {
@@ -620,22 +814,35 @@ export interface ReservationReleasedEvent extends StationEventBase {
   readonly reason: ReservationReleaseReason;
 }
 
-/** Every state change is an appended event; case state is rebuilt from these. */
+/** Every state change is an appended event; case and world state rebuild from these. */
 export type StationEvent =
+  | SessionStartedEvent
   | ClockSpeedChangedEvent
   | FaultInjectedEvent
   | FaultRepairedEvent
+  | BatteryPlacedEvent
+  | BatteryRemovedEvent
+  | BatteryTakenOutOfServiceEvent
+  | ConnectorReseatedEvent
+  | VentsClearedEvent
   | CaseReportedEvent
+  | CheckRequestedEvent
   | CheckAnsweredEvent
   | PartnerSaysFixedEvent
+  | TechnicianRequestedEvent
+  | HazardQuestionAskedEvent
   | HazardStatusChangedEvent
   | TechnicianAssignedEvent
   | TechnicianSignOffEvent
   | GateResultEvent
   | CaseStateChangedEvent
   | CaseClosedEvent
+  | DriverRequestedEvent
+  | DriverUnservedEvent
+  | StationStockChangedEvent
   | ReservationCreatedEvent
   | ReservationExpiredEvent
   | ReservationReleasedEvent;
 
 export type StationEventType = StationEvent["type"];
+
