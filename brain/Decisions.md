@@ -32,6 +32,8 @@ Made by the lead unless a row says otherwise.
 | 15 | TypeScript 6 and ESLint 9 | The newest versions do not yet work with the Next.js lint rules | Drop the lint rules |
 | 16 | Fire and electric shock are clear hazards too | The original list missed both; adding them only makes the rules stricter | Rely on the "burning smell" and "sparks" entries |
 | 17 | Claude and Antigravity run every worker, in herdr panes; several builders may work at once on independent tasks. The OpenCode evaluator is kept only for held-out scenarios | Free OpenCode limits stopped both workers for hours; Aayush asked for Claude and Antigravity panes on 31 Dec 2026 | Wait for resets; pay for OpenAI or OpenCode Go |
-| 18 | Claude workers commit; the lead pushes and opens PRs | Aayush's settings ask before every push, which would stall an unattended pane | Loosen that setting |
+| 18 | Claude workers commit; the lead pushes and opens PRs | Aayush's settings ask before every push, which would stall an unattended pane | Loosen that setting || 19 | A driver's battery is held for the travel time plus 10 minutes | A flat 10 minutes could run out before the driver arrives | A longer flat time |
+| 20 | No technician for a power cut only when it is at least 50% likely | A weak guess of a power cut should not leave a case with no help | Any time a power cut ranks first |
+| 21 | A battery already promised to a driver is never moved to another | A promise that can be taken back is not a promise | Replan everyone each time |
 
 LLM provider: decided at T8, at zero cost.
