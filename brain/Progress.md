@@ -7,9 +7,12 @@
 | T3 Diagnosis | Merged with its follow-up, PRs 7 and 12 |
 | T4 Gate and case states | PR 10, approved and clear after 3 rounds, waiting to be pushed |
 | T5 Rerouting and dispatch | Merged 2026-12-31, [PR 8](https://github.com/h4ck3rx99-stack/stationchalu/pull/8) |
-| T6 Database and API | In progress |
-| Swap-check follow-up | In progress |
-| T7-T11 | Not started |
+| T3c swap answers, T2b texts | Approved and clear, in `night` |
+| T6 Database and API | Built (branch `t6-api`), integrating the diagnosis update, then review |
+| T10 Evaluation | Harness built (`t10-eval`), in review. Held-out scenarios: OpenCode pane, waiting on its free limit |
+| Gate follow-ups | `t4-followups`, in progress |
+| T7, T9 | Not started. The T7 brief is ready |
+| T8, T11 | Wait for Aayush |
 
 ## To resume
 - Overnight, 31 Dec: nothing is pushed, because each push asks Aayush for approval. Work is on local branches; reviewed work is merged into the local branch `night`.
