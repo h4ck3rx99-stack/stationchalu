@@ -54,11 +54,11 @@ In those 3 minutes the charge rises 1.5 points, which is 0.5 a minute. That rise
 - A driver is never sent further than their remaining range minus a 20% reserve. Being stranded is worse than waiting.
 - Drivers with the least range go first, because they have the fewest options. Then it swaps assignments to cut travel and waiting, but never drops someone who already had a place.
 - A battery is held as soon as it is promised, so two drivers cannot be sent to the same one.
-- If nobody can help a driver, it says why and tells operations. It never invents an option.
+- If nobody can help a driver, it says why and marks the driver for operations to handle. It never invents an option.
 
 **Worked example.** A driver has 10 km of range left. After the 20% reserve, 8 km is usable. A station 6 km away in a straight line is about 7.8 km by road (we multiply by 1.3), so it is allowed. One 6.2 km away is about 8.1 km by road, so it is refused. At 25 km/h, 7.8 km takes about 19 minutes. The battery is held for that time plus 10 minutes: about 29 minutes.
 
 **Questions a judge might ask**
-1. *Is this the best possible plan?* It serves as many drivers as can be served: it matched a brute-force search on 500 small random problems. Total travel is improved step by step, so it is good but not guaranteed to be the minimum. It also never moves a battery already promised to another driver.
+1. *Is this the best possible plan?* When no batteries are promised yet, it serves as many drivers as can be served: it matched a brute-force search on 500 small random problems. Total travel is improved step by step, so it is good but not guaranteed to be the minimum. It keeps earlier promises while they still hold, so a later driver can sometimes go without even though moving the first one would have helped both.
 2. *Why not send a technician every time?* In an area power cut a technician cannot help, so we wait for power. That applies when a power cut is at least 50% likely. A hazard, or the partner asking, still sends one.
 3. *Are the distances real?* No. They are straight lines times 1.3, at 25 km/h. Both are our assumptions. A map service could replace that one function.

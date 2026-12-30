@@ -35,6 +35,6 @@ Made by the lead unless a row says otherwise.
 | 18 | Claude workers commit; the lead pushes and opens PRs | Aayush's settings ask before every push, which would stall an unattended pane | Loosen that setting |
 | 19 | A driver's battery is held for the travel time plus 10 minutes | A flat 10 minutes could run out before the driver arrives | A longer flat time |
 | 20 | No technician for a power cut only when it is at least 50% likely | A weak guess of a power cut should not leave a case with no help | Any time a power cut ranks first |
-| 21 | A battery already promised to a driver is never moved to another | A promise that can be taken back is not a promise | Replan everyone each time |
+| 21 | A battery promised to a driver stays theirs while the station is open, in range and in stock | A promise that can be taken back is not a promise | Replan everyone each time |
 
 LLM provider: decided at T8, at zero cost.
