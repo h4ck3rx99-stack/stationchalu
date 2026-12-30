@@ -132,6 +132,75 @@ describe("hazards", () => {
   });
 });
 
+describe("who may be asked to handle a battery", () => {
+  /** A C1 case in verification: slot 8 holds a full battery, which must be replaced. */
+  const needsBattery = async (): Promise<[Browser, AppState]> => {
+    const b = await opened();
+    await b.do({ type: "report", text: "station theek nahi hai" });
+    await b.do({ type: "say_fixed" });
+    return [b, await b.watch(10 * SECOND)];
+  };
+  const actions = (state: AppState) => theCase(state).checklist?.actions.map((each) => [each.slot, each.action]);
+
+  it("the partner is asked when it is safe, and no other text asks for it", async () => {
+    const [b, state] = await needsBattery();
+    expect(actions(state)).toEqual([[8, "replace_full_battery"]]);
+    expect(theCase(state).checklist?.technicianActions).toEqual([]);
+    const { actions: _actions, ...rest } = theCase(state).checklist ?? { actions: [] };
+    expect(_actions).toHaveLength(1);
+    expect(JSON.stringify(rest)).toContain("the battery is full");
+    expect(JSON.stringify([rest, theCase(state).timeline])).not.toMatch(/Put in|Take (the|battery)/);
+    expect((await b.send({ type: "say_fixed" })).error?.message).not.toMatch(/Put in|Take (the|battery)/);
+  });
+
+  it("only told to wait while a hazard question is open, or a hazard", async () => {
+    const [b] = await needsBattery();
+    const asked = await b.do({ type: "report", text: "batti jal rahi hai" });
+    expect(actions(asked)).toEqual([[null, "sign_off_hazard"]]);
+    expect(await b.send({ type: "place_battery", slot: 8 })).toMatchObject({ ok: false, error: { code: "hazard_open" } });
+    expect(actions(await b.do({ type: "answer_hazard_question", answer: "no" }))).toEqual([[8, "replace_full_battery"]]);
+  });
+
+  it("only told to wait while the slot is warm, and asked again once it is normal", async () => {
+    const [b] = await needsBattery();
+    await b.do({ type: "inject_fault", causeId: "C5", slot: 8 });
+    const warm = await b.watch(3 * MINUTE, (each) => (each.readings.slots[8].chargerTemp ?? 0) > 58);
+    expect(warm.readings.slots[8].chargerTemp).toBeLessThan(85);
+    expect(actions(warm)).toEqual([[8, "wait"]]);
+    expect(await b.send({ type: "place_battery", slot: 8 })).toMatchObject({ ok: false, error: { code: "too_hot" } });
+    await b.do({ type: "repair", faultId: "fault-1" });
+    expect(actions(await b.watch(5 * MINUTE, (each) => (each.readings.slots[8].chargerTemp ?? 99) < 54))).toEqual([[8, "replace_full_battery"]]);
+  });
+
+  it("may not touch a slot whose temperature is not known", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C10" });
+    later(5 * SECOND);
+    expect(await b.send({ type: "place_battery", slot: 8 })).toMatchObject({ ok: false, error: { code: "temperature_unknown" } });
+  });
+
+  it("the technician at the station sees everything there is to do", async () => {
+    const [b] = await needsBattery();
+    await b.do({ type: "report", text: "smoke from slot 3" });
+    const away = await b.state();
+    expect(theCase(away)).toMatchObject({ state: "HAZARD", checklist: null });
+    await b.do({ type: "technician_arrive" });
+    await b.do({ type: "sign_off" });
+    // Signed off means that this visit is over, so the partner is asked again.
+    const after = await b.watch(10 * SECOND);
+    expect(actions(after)).toEqual([[8, "replace_full_battery"]]);
+    expect(theCase(after).checklist?.technicianActions).toEqual([]);
+
+    const c = await opened();
+    await c.do({ type: "report", text: "station theek nahi hai" });
+    await c.do({ type: "request_technician" });
+    await c.do({ type: "technician_arrive" });
+    await c.do({ type: "say_fixed" });
+    const here = await c.watch(10 * SECOND);
+    expect(theCase(here).checklist?.technicianActions).toMatchObject([{ slot: 8, action: "replace_full_battery" }]);
+  });
+});
+
 describe("rules of a case", () => {
   it("waits for power after a power cut, then checks every slot", async () => {
     const b = await opened();

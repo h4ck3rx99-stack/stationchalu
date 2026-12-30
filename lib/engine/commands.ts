@@ -9,14 +9,14 @@ import {
 import { physicalView } from "../../core/sim";
 import {
   NOT_SURE_ANSWER,
-  THRESHOLDS,
   type CauseId,
   type CheckId,
   type SlotNumber,
 } from "../../core/types";
 import { failuresNow, lookAtGate, report, run } from "./advance";
-import { fixCheck, focusSlot, pendingCheck, ranking } from "./diagnosis";
-import { activeJobs, faultsInPlace } from "./facts";
+import { fixCheck, focusSlot, pendingCheck, ranking, stationPaused } from "./diagnosis";
+import { faultsInPlace } from "./facts";
+import { actionsForPartner, factsOnly, slotTouch, technicianIsHere } from "./handling";
 import { activeJob } from "./jobs";
 import { HOME_STATION_ID } from "./scenario";
 import { notice } from "./sensors";
@@ -182,9 +182,10 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   const view = pickCase(world, caseId, (each) => beingFixed.includes(each.state) || each.state === "VERIFYING");
   if (view === undefined) return noCase;
   if (view.state === "VERIFYING") {
-    const { report: gate, refusal } = await lookAtGate(world, view);
+    const { report: gate, refusal, actions } = await lookAtGate(world, view);
     const [failure] = await failuresNow(world, view);
-    return refuse("still_checking", refusal ?? failure ?? gate?.failures[0]?.message ?? "The readings are still being checked.");
+    const [needed] = await actionsForPartner(world, actions);
+    return refuse("still_checking", refusal ?? failure ?? needed?.message ?? gate?.failures[0]?.message ?? "The readings are still being checked.");
   }
   if (view.state === "DIAGNOSING" && view.hazardStatus !== "asking") {
     const [failure] = await failuresNow(world, view);
@@ -202,7 +203,8 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   // What is wrong at this very moment comes first: the gate's own readings may be a few seconds old.
   const [failure] = await failuresNow(world, verifying);
   const look = await lookAtGate(world, verifying);
-  return { ok: true, notice: look.refusal ?? failure ?? look.report?.failures[0]?.message ?? null };
+  const [needed] = await actionsForPartner(world, look.actions);
+  return { ok: true, notice: look.refusal ?? failure ?? needed?.message ?? look.report?.failures[0]?.message ?? null };
 }
 
 function injectFault(world: World, { causeId, slot }: Extract<EngineCommand, { type: "inject_fault" }>): Outcome {
@@ -250,17 +252,15 @@ async function placeBattery(world: World, command: Extract<EngineCommand, { type
   const { slot, fromSlot } = command;
   if (fromSlot === slot) return refuse("same_slot", "Choose two different slots.");
   const reading = await world.reading();
-  const technicianHere = activeJobs(world).some((job) => job.status === "on_site");
-  for (const each of fromSlot === null ? [slot] : [slot, fromSlot]) {
-    const { batteryTemp, chargerTemp } = reading.slots[each];
-    const hot =
-      (batteryTemp ?? 0) > THRESHOLDS.batteryNormalMaxTempC || (chargerTemp ?? 0) >= THRESHOLDS.chargerCriticalTempC;
-    if (hot && !technicianHere) {
-      return refuse("too_hot", `Slot ${each} is too hot to touch. Keep away and wait for the technician.`);
+  if (!technicianIsHere(world)) {
+    const touched = (fromSlot === null ? [slot] : [slot, fromSlot]).map((each) => ({ each, touch: slotTouch(reading, each) }));
+    const hot = touched.find(({ touch }) => touch === "too_hot");
+    if (hot !== undefined) return refuse("too_hot", `Slot ${hot.each} is too hot to touch. Keep away and wait.`);
+    if (stationPaused(world)) return refuse("hazard_open", "Do not touch anything while there may be a hazard.");
+    const unknown = touched.find(({ touch }) => touch === "unknown");
+    if (unknown !== undefined) {
+      return refuse("temperature_unknown", `The temperature of slot ${unknown.each} is not known. Please wait, and do not touch it.`);
     }
-  }
-  if (world.openCases.some((view) => view.hazardStatus === "active" || view.hazardStatus === "asking") && !technicianHere) {
-    return refuse("hazard_open", "Do not touch anything while there may be a hazard.");
   }
 
   const now = physicalView(world.coreEvents, HOME_STATION_ID, world.now).slots;
@@ -321,6 +321,13 @@ function signOff(world: World, command: Extract<EngineCommand, { type: "sign_off
 
 /** Applies one command to a world that is up to date. A refusal may leave events behind: roll back. */
 export async function apply(world: World, command: EngineCommand): Promise<Outcome> {
+  const outcome = await applyCommand(world, command);
+  // These texts go straight to a partner, so they may state facts but not ask for a battery to be handled.
+  if (!outcome.ok) return { ...outcome, message: factsOnly(outcome.message) || "The readings are still being checked." };
+  return { ok: true, notice: outcome.notice === null ? null : factsOnly(outcome.notice) || null };
+}
+
+async function applyCommand(world: World, command: EngineCommand): Promise<Outcome> {
   switch (command.type) {
     case "inject_fault":
       return injectFault(world, command);

@@ -31,13 +31,14 @@ import {
   type StationReading,
   type Technician,
 } from "../../core/types";
-import type { GateAction, GateFailure, GateOutcome } from "../../core/verify";
+import type { GateFailure, GateOutcome, GateAction } from "../../core/verify";
 import { roadDistanceKm } from "../../core/geo";
 import { SWAP_MINUTES } from "../../core/reroute/assign";
 import { lookAtGate } from "./advance";
 import { fixCheck, ifAllowed, pendingCheck, ranking, stateChanges, stationPaused } from "./diagnosis";
 import type { LogEvent } from "./events";
 import { faultsInPlace, type FaultInPlace } from "./facts";
+import { actionsForPartner, factsOnly, technicianIsHere, type ShownAction } from "./handling";
 import { activeJob, jobs, technicians } from "./jobs";
 import { stations, traffic } from "./rerouting";
 import { HOME_STATION_ID } from "./scenario";
@@ -65,8 +66,13 @@ export interface ChecklistState {
   readonly requiredSimMs: number;
   /** Most telling first. */
   readonly failures: readonly GateFailure[];
-  /** What a person can do to get the case closed. */
-  readonly actions: readonly GateAction[];
+  /**
+   * What the partner can do to get the case closed. Already checked for safety:
+   * a request to handle a battery becomes `wait` when that is not safe.
+   */
+  readonly actions: readonly ShownAction[];
+  /** Everything there is to do, for the technician's screen only. Empty unless one is at the station. */
+  readonly technicianActions: readonly GateAction[];
   /** Why the gate would not run, such as an open hazard. */
   readonly refusal: string | null;
 }
@@ -219,9 +225,19 @@ function describe(event: LogEvent): string {
 function timeline(world: World, view: CaseView): TimelineState[] {
   return world.events.flatMap((event) =>
     "caseId" in event && event.caseId === view.caseId
-      ? [{ seq: event.seq, simTime: event.simTime, type: event.type, actor: event.actor, text: describe(event) }]
+      ? [{ seq: event.seq, simTime: event.simTime, type: event.type, actor: event.actor, text: factsOnly(describe(event)) }]
       : [],
   );
+}
+
+function withFactsOnly(
+  conditions: Readonly<Record<GateConditionId, GateConditionResult>>,
+): Record<GateConditionId, GateConditionResult> {
+  return Object.fromEntries(
+    Object.entries(conditions).map(([id, condition]) => [
+      id, { ...condition, detail: condition.detail === null ? null : factsOnly(condition.detail) },
+    ]),
+  ) as Record<GateConditionId, GateConditionResult>;
 }
 
 async function checklist(world: World, view: CaseView): Promise<ChecklistState | null> {
@@ -229,11 +245,12 @@ async function checklist(world: World, view: CaseView): Promise<ChecklistState |
     const { report, refusal, actions } = await lookAtGate(world, view);
     return {
       outcome: report?.outcome ?? "refused",
-      conditions: report?.conditions ?? null,
+      conditions: report === null ? null : withFactsOnly(report.conditions),
       heldSimMs: report?.heldSimMs ?? 0,
       requiredSimMs: report?.requiredSimMs ?? 0,
-      failures: report?.failures ?? [],
-      actions,
+      failures: (report?.failures ?? []).map((failure) => ({ ...failure, message: factsOnly(failure.message) })),
+      actions: await actionsForPartner(world, actions),
+      technicianActions: technicianIsHere(world) ? actions : [],
       refusal,
     };
   }
@@ -242,8 +259,8 @@ async function checklist(world: World, view: CaseView): Promise<ChecklistState |
   if (closing === undefined) return null;
   const { gate, continuousHoldSimMs, requiredHoldSimMs } = closing.evidence;
   return {
-    outcome: "passed", conditions: gate.conditions, heldSimMs: continuousHoldSimMs,
-    requiredSimMs: requiredHoldSimMs, failures: [], actions: [], refusal: null,
+    outcome: "passed", conditions: withFactsOnly(gate.conditions), heldSimMs: continuousHoldSimMs,
+    requiredSimMs: requiredHoldSimMs, failures: [], actions: [], technicianActions: [], refusal: null,
   };
 }
 
@@ -289,7 +306,7 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
     partnerFix: fix === null || paused ? null : (await ifAllowed(world, view, fix)).check,
     checksDone: checksDone(view),
     checklist: await checklist(world, view),
-    lastFailure: failed?.reason ?? null,
+    lastFailure: failed?.reason ? factsOnly(failed.reason) : null,
     jobCardId: jobs(world).findLast((job) => job.caseId === view.caseId)?.jobCardId ?? null,
     noTechnicianFree: needsTechnician,
     timeline: timeline(world, view),

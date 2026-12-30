@@ -103,6 +103,18 @@ export function randomSessions(from: number, count: number): void {
           if (young) continue;
           for (const slot of view.slotsToVerify) expect(["charging", "full"], `${story} | slot ${slot}`).toContain(state.physical.slots[slot].light);
         }
+        const paused = state.cases.some((view) => view.hazard.status === "active" || view.hazard.status === "asking");
+        for (const view of state.cases) {
+          for (const { slot, action } of view.checklist?.actions ?? []) {
+            if (["make_safe", "wait", "sign_off_hazard"].includes(action)) continue;
+            // Asking a partner to handle a battery: never in a hazard, never at a warm or unknown slot.
+            const { chargerTemp, batteryTemp, battery } = state.readings.slots[slot ?? 1];
+            const known = slot !== null && chargerTemp !== null && (batteryTemp !== null || battery === null);
+            expect([paused, known, (chargerTemp ?? 99) <= 55, (batteryTemp ?? 0) <= 45], `${story} | ${action} ${slot}`).toEqual([false, true, true, true]);
+          }
+          const texts = JSON.stringify([view.checklist?.failures, view.checklist?.conditions, view.checklist?.refusal, view.lastFailure, view.timeline]);
+          expect(texts, story).not.toMatch(/Put in|Take (the|battery)/);
+        }
         const hazard = state.cases.some((view) => view.hazard.status === "active");
         expect(state.station.status === "blocked", story).toBe(hazard || state.cases.some((view) => view.state === "HAZARD"));
         if (hazard) expect(state.cases.every((view) => view.currentCheck === null && view.partnerFix === null), story).toBe(true);

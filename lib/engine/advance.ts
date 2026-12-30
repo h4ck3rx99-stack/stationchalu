@@ -95,7 +95,12 @@ export async function failuresNow(world: World, view: CaseView): Promise<readonl
     verifyingSince: world.now,
     now: world.now,
   });
-  return report.failures.filter((failure) => failure.status === "fail").map((failure) => failure.message);
+  // A full or empty slot draws no current, and that is not a fault.
+  const cannotCharge = new Set(report.actions.filter((each) => each.action !== "make_safe").map((each) => each.slot));
+  const natural = ["charging_current_above_threshold", "soc_rising"];
+  return report.failures
+    .filter((each) => each.status === "fail" && !(cannotCharge.has(each.slot) && natural.includes(each.conditionId)))
+    .map((each) => each.message);
 }
 
 type Rule = (world: World) => boolean | Promise<boolean>;
