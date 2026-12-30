@@ -15,7 +15,8 @@ const PUT = "put_good_battery_in_bad_slot";
 async function askedToSwap(causeId: "C4" | "C7", restarts = false): Promise<[Browser, AppState]> {
   const b = new Browser(restarts);
   await b.state();
-  later(MINUTE);
+  // Between two readings, as in real use: the fault is noticed and the check asked at once.
+  later(MINUTE + 1_234);
   const state = await b.do({ type: "inject_fault", causeId, slot: 3 });
   expect(theCase(state).currentCheck?.id).toBe(PUT);
   // Which battery to use is said with the check, in both languages.
@@ -44,6 +45,20 @@ describe("swap answers are compared with the readings", () => {
     expect(theCase(state).state).toBe("TECHNICIAN");
     expect(theCase(state).checksThisCase).toBeLessThanOrEqual(2);
     expect(state.jobCards[0].suggestedPart).toBe("charger_module");
+  });
+
+  it.each([1, 1_234, 4_999, 5_000])("keeps the symptoms that were seen %s ms after the last reading", async (offset) => {
+    const b = new Browser();
+    await b.state();
+    later(MINUTE + offset);
+    const before = await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    const summaries = (state: AppState) => theCase(state).ranking[0].evidence.map((each) => each.summary);
+    expect(summaries(before)).toContain("Slot 3 has no charging current.");
+    later(20 * SECOND);
+    const after = await b.state();
+    expect(theCase(after).ranking[0].causeId).toBe("C4");
+    expect(chance(after, "C4")).toBeCloseTo(chance(before, "C4"), 6);
+    expect(summaries(after)).toContain("Slot 3 has no charging current.");
   });
 
   it("a wrong answer is not counted, and the same check is asked again once", async () => {

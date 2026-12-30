@@ -13,6 +13,8 @@ afterAll(() => stopServer(db));
 const opened = async (): Promise<Browser> => {
   const b = new Browser();
   await b.state();
+  // Commands come between two regular readings, as in real use.
+  later(777);
   return b;
 };
 

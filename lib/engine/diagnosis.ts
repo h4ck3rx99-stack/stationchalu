@@ -139,6 +139,9 @@ async function diagnosisHistory(world: World, view: CaseView): Promise<readonly 
   });
   const byTime = new Map<number, StationReading>();
   for (const [from, to] of spans) for (const reading of await world.history(from, to)) byTime.set(reading.readAt, reading);
+  // The reading that led to the check is taken between two regular ones. Without
+  // it, a fault noticed at once would look healthy "before the swap".
+  for (const { askedAt } of swapAsks(world, view)) byTime.set(askedAt, await world.readingAt(askedAt));
   return [...byTime.values()].sort((a, b) => a.readAt - b.readAt);
 }
 

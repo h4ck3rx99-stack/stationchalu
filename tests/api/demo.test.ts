@@ -19,7 +19,7 @@ describe.each([
     expect(fresh.drivers.map((each) => each.status)).toEqual(["on_the_way", "on_the_way"]);
 
     // 1. Break slot 3's charger.
-    later(MINUTE);
+    later(MINUTE + 1_234);
     const broken = await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
 
     // 2. The agent notices, and the partner says in Hindi that it isn't charging.
