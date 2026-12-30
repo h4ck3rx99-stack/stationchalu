@@ -104,18 +104,19 @@ describe("hazards", () => {
     expect(theCase(state).state).toBe("HAZARD");
   });
 
-  it("a hot battery is a hazard with no report, and again if it stays hot after sign-off", async () => {
+  it("a hot battery is a hazard with no report, and cannot be signed off while it stays hot", async () => {
     const b = await opened();
     await b.do({ type: "inject_fault", causeId: "C9", slot: 5 });
     const hot = await b.watch(3 * MINUTE, (each) => each.cases.some((one) => one.state === "HAZARD"));
     expect(theCase(hot)).toMatchObject({ state: "HAZARD", affectedSlots: [5] });
     expect(await b.send({ type: "place_battery", slot: 5 })).toMatchObject({ ok: false, error: { code: "too_hot" } });
     await b.do({ type: "technician_arrive" });
-    // Nothing was repaired: it is not cooling, so it is a hazard again at once.
-    const again = await b.do({ type: "sign_off" });
+    // Nothing was repaired: it is not cooling, so it stays a hazard, with the same technician.
+    const { ok, state: again } = await b.send({ type: "sign_off" });
+    expect(ok).toBe(false);
     expect(theCase(again)).toMatchObject({ state: "HAZARD", hazard: { status: "active" } });
     expect(again.station.status).toBe("blocked");
-    expect(again.jobCards.map((each) => each.status)).toEqual(["done", "en_route"]);
+    expect(again.jobCards.map((each) => each.status)).toEqual(["on_site"]);
   });
 
   it("stops the checks of every other case at the station, and tells them why they cannot close", async () => {

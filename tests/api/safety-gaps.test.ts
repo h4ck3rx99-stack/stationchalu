@@ -144,18 +144,43 @@ describe("B2: a hot slot is excused only while the same battery is really coolin
     return b;
   };
 
-  it("nothing repaired: a hazard again at once", async () => {
+  it("nothing repaired: the sign-off is refused, and the same technician stays", async () => {
     const b = await hot();
-    const { state } = await b.send({ type: "sign_off" });
-    expectHazard(state, "after sign-off");
-    expect(state.readings.slots[3].batteryTemp).toBeGreaterThanOrEqual(60);
+    const { ok, error, reason, state } = await b.send({ type: "sign_off" });
+    expect(ok).toBe(false);
+    expect(error?.code).toBe("not_cooling");
+    expect(error?.message).toMatch(/^Slot 3 is still [67]\d(\.\d)? °C and not cooling\.$/);
+    expect(reason).toMatchObject({ code: "not_cooling", slot: 3, unit: "°C", measured: state.readings.slots[3].batteryTemp });
+    expectHazard(state, "after the refused sign-off");
+    expect(state.jobCards.map((each) => each.status)).toEqual(["on_site"]);
     expect((await b.watch(MINUTE)).cases.some((each) => each.state === "CLOSED")).toBe(false);
   });
 
   it("nothing repaired, and as hot as it gets: flat is not cooling", async () => {
     const b = await hot();
     await b.watch(5 * MINUTE);
-    expectHazard((await b.send({ type: "sign_off" })).state, "flat");
+    const flat = await b.send({ type: "sign_off" });
+    expect(flat.error?.code).toBe("not_cooling");
+    expectHazard(flat.state, "flat");
+  });
+
+  it("signed off too early after a repair: refused, then accepted by the same technician once it falls", async () => {
+    const b = await hot();
+    await b.do({ type: "repair", faultId: "fault-1" });
+    expect((await b.send({ type: "sign_off" })).error?.code).toBe("not_cooling");
+    later(20 * SECOND);
+    const signed = await b.do({ type: "sign_off" });
+    expect(theCase(signed).state).toBe("VERIFYING");
+    expect(signed.jobCards.map((each) => each.status)).toEqual(["done"]);
+    expect(theCase(await b.watch(8 * MINUTE, (each) => theCase(each).state === "CLOSED")).state).toBe("CLOSED");
+  });
+
+  it("hot when it fell silent: no sign-off until the readings are back", async () => {
+    const b = await hot();
+    await b.do({ type: "inject_fault", causeId: "C10" });
+    const refused = await b.send({ type: "sign_off" });
+    expect(refused).toMatchObject({ ok: false, error: { code: "hot_and_silent" }, reason: { slot: 3, unit: "°C" } });
+    expect(refused.state.jobCards.map((each) => each.status)).toEqual(["on_site"]);
   });
 
   it("repaired and falling: verification goes on, and the case closes", async () => {
@@ -254,6 +279,8 @@ describe("N1: Fixed is refused at once while a fresh reading still shows the fau
     await tap(b);
     state = await b.watch(8 * MINUTE, (each) => theCase(each).state === "TECHNICIAN");
     expect(theCase(state)).toMatchObject({ state: "TECHNICIAN", failedFixes: ["C7"] });
+    // Nobody said it was fixed, so the log must not say so either.
+    expect(theCase(state).timeline.some((each) => each.type === "partner_says_fixed")).toBe(false);
   });
 
   it("asking for a technician works from every state, and blames no cause", async () => {
@@ -269,8 +296,72 @@ describe("N1: Fixed is refused at once while a fresh reading still shows the fau
     state = await b.do({ type: "request_technician" });
     expect(theCase(state).state).toBe("TECHNICIAN");
     expect(theCase(state).ranking.map((each) => each.causeId)).toEqual(before);
+    expect(theCase(state)).toMatchObject({ round: 1, failedFixes: [] });
     expect(state.jobCards).toHaveLength(1);
+    // One honest step in the log, and no verification that never was.
+    expect(theCase(state).timeline.slice(-3).map((each) => each.type)).toEqual(["technician_requested", "case_state_changed", "technician_assigned"]);
     expect((await followTheScreens(b)).at(-1)).toBe("CLOSED");
+  });
+});
+
+describe("after a repair the case closes itself", () => {
+  const withTechnician = async (causeId: string, slot?: number): Promise<Browser> => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId, ...(slot === undefined ? {} : { slot }) });
+    await b.watch(3 * MINUTE, (each) => each.cases.length > 0);
+    await b.do({ type: "request_technician" });
+    await b.do({ type: "technician_arrive" });
+    return b;
+  };
+
+  it("demo step 6: repair the slot, and nothing else has to be tapped", async () => {
+    const b = await withTechnician("C4", 3);
+    await b.send({ type: "say_fixed" });
+    expect(theCase(await b.watch(4 * MINUTE)).state).toBe("TECHNICIAN");
+    await b.do({ type: "repair", faultId: "fault-1" });
+    const started = await b.watch(MINUTE, (each) => theCase(each).state === "VERIFYING");
+    expect(theCase(started)).toMatchObject({ state: "VERIFYING", failedFixes: [] });
+    expect(theCase(started).timeline.at(-1)).toMatchObject({ actor: "system", text: "Readings look normal again." });
+    const closed = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
+    expect(theCase(closed)).toMatchObject({ state: "CLOSED", checklist: { outcome: "passed" } });
+    expect(closed.jobCards.map((each) => each.status)).toEqual(["done"]);
+  });
+
+  it.each([["C5", 3], ["C2", undefined], ["C10", undefined]] as const)("also for %s", async (causeId, slot) => {
+    const b = await withTechnician(causeId, slot);
+    await b.do({ type: "repair", faultId: "fault-1" });
+    const state = await b.watch(6 * MINUTE, (each) => theCase(each).state === "VERIFYING");
+    expect(theCase(state).state).toBe("VERIFYING");
+  });
+
+  it("not while a loose connector is only good for a moment", async () => {
+    const b = await withTechnician("C6", 3);
+    const state = await b.watch(6 * MINUTE, (each) => theCase(each).state !== "TECHNICIAN");
+    expect(theCase(state)).toMatchObject({ state: "TECHNICIAN", failedFixes: [] });
+  });
+
+  it("not if the readings looked normal when the technician was asked for", async () => {
+    const b = await opened();
+    await b.do({ type: "report", text: "kuch theek nahi hai" });
+    await b.do({ type: "request_technician" });
+    expect(theCase(await b.watch(5 * MINUTE)).state).toBe("TECHNICIAN");
+  });
+
+  it("not after a hazard: that needs sign-off, however normal it looks", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    await b.do({ type: "report", text: SMOKE, slot: 3 });
+    await b.do({ type: "technician_arrive" });
+    await b.do({ type: "sign_off" });
+    // Not repaired, so the check fails and the next technician comes.
+    await b.watch(4 * MINUTE, (each) => theCase(each).state !== "VERIFYING");
+    let state = await b.do({ type: "request_technician" });
+    expect(theCase(state).state).toBe("TECHNICIAN");
+    await b.do({ type: "repair", faultId: "fault-1" });
+    state = await b.watch(5 * MINUTE);
+    expect(theCase(state).state).toBe("TECHNICIAN");
+    await b.do({ type: "technician_arrive" });
+    expect(theCase(await b.do({ type: "sign_off" })).state).toBe("VERIFYING");
   });
 });
 

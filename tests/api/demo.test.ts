@@ -67,8 +67,8 @@ describe.each([
     await b.do({ type: "technician_arrive" });
     later(5 * SECOND);
     await b.do({ type: "repair", faultId: state.simulator.faults[0].faultId });
-    expect(theCase(await b.do({ type: "sign_off" }))).toMatchObject({ state: "VERIFYING", checklist: { outcome: "waiting" } });
-    state = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
+    // Nobody taps anything any more.
+    state = await b.watch(5 * MINUTE, (each) => theCase(each).state === "CLOSED");
     expect(theCase(state)).toMatchObject({ state: "CLOSED", checklist: { outcome: "passed" } });
     for (const condition of Object.values(theCase(state).checklist?.conditions ?? {})) expect(condition).toMatchObject({ status: "pass", code: "ok" });
     expect(state.station.status).toBe("operational");

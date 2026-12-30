@@ -169,12 +169,6 @@ export function followUp(world: World, view: CaseView): SwapFollowUp | null {
   return swapFollowUp(asked.slice(0, last), pending);
 }
 
-/**
- * Starts the reason for leaving a verification that says nothing about a fix.
- * The same words as in core/case, where such a move blames no cause either.
- */
-export const NOTHING_TRIED = "Cannot verify:";
-
 /** The fixes that failed in the present trouble. The log names the cause at the start of the reason. */
 export function failedFixes(view: CaseView): readonly CauseId[] {
   const since = episodeStart(view);
@@ -308,9 +302,7 @@ export function fixCheck(causeId: CauseId | null): CheckId | null {
 /** The last verification failed after a fix by the partner, not by a technician. */
 function partnerFixFailed(view: CaseView): boolean {
   const changes = stateChanges(view);
-  const failedAt = changes.findLastIndex(
-    (change) => change.from === "VERIFYING" && change.to === "DIAGNOSING" && !change.reason?.startsWith(NOTHING_TRIED),
-  );
+  const failedAt = changes.findLastIndex((change) => change.from === "VERIFYING" && change.to === "DIAGNOSING");
   return failedAt > 0 && changes[failedAt].seq > episodeStart(view) && changes[failedAt - 1].from === "PARTNER_FIX";
 }
 

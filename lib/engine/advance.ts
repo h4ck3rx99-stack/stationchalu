@@ -18,11 +18,11 @@ import {
 } from "../../core/types";
 import { closeCase, evaluateGate, type GateAction, type GateFailure, type GateReport } from "../../core/verify";
 import { isCoolingAfterSignOff, lastKnownIfSilent } from "./cooling";
-import { NOTHING_TRIED, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
+import { fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
 import { traffic, trafficEvents } from "./rerouting";
 import { HOME_STATION_ID, STATIONS } from "./scenario";
-import { notice } from "./sensors";
+import { notice, readAsEmpty } from "./sensors";
 import type { World } from "./world";
 
 type WithoutNow<T> = T extends unknown ? Omit<T, "now"> : never;
@@ -34,6 +34,8 @@ const GATE_HISTORY_MS = 60 * 60_000;
 const GATE_LEAD_MS = 30_000;
 /** Our assumption: a battery that was put in as the fix shows within this time whether it helped. */
 const FIX_SHOWS_AFTER_MS = 60_000;
+/** Our assumption: a slot that looks normal for this long is worth checking. The gate still decides. */
+const NORMAL_FOR_MS = 30_000;
 /** Far more than any real chain of events. Reaching it means a rule repeats itself. */
 const MAX_STEPS = 60;
 
@@ -111,23 +113,34 @@ export function lookAtGate(world: World, view: CaseView): Promise<GateLook> {
   });
 }
 
+/** What is wrong or unknown in one reading, leaving out what only more readings can tell. */
+function problemsIn(reading: StationReading, slots: readonly SlotNumber[]): readonly GateFailure[] {
+  const report = evaluateGate({ history: [reading], slots, verifyingSince: reading.readAt, now: reading.readAt });
+  // A full or empty slot draws no current, and that is not a fault.
+  const cannotCharge = new Set(report.actions.filter((each) => each.action !== "make_safe").map((each) => each.slot));
+  const natural = ["charging_current_above_threshold", "soc_rising"];
+  return report.failures.filter(({ slot, conditionId, status, measured }) => {
+    if (cannotCharge.has(slot) && natural.includes(conditionId)) return false;
+    // An unknown with a value is only a condition that is good so far.
+    if (status === "unknown" && measured !== null) return false;
+    // There is no battery temperature in an empty slot.
+    const missing = status === "unknown" && conditionId === "temperatures_normal" && slot !== null;
+    return !(missing && readAsEmpty(reading.slots[slot]) && reading.slots[slot].chargerTemp !== null);
+  });
+}
+
+/** Nothing wrong and nothing unknown on these slots. This may start the gate, but never closes anything. */
+function looksNormal(reading: StationReading, slots: readonly SlotNumber[]): boolean {
+  const fresh = reading.lastSeen !== null && reading.readAt - reading.lastSeen <= THRESHOLDS.staleAfterMs;
+  return fresh && reading.supplyPresent === true && problemsIn(reading, slots).length === 0;
+}
+
 /**
  * What a reading taken right now shows to be wrong with this case's slots, most
  * telling first. For explaining only: it is never evidence for closing.
  */
 export async function failuresNow(world: World, view: CaseView): Promise<readonly GateFailure[]> {
-  const report = evaluateGate({
-    history: [await world.reading()],
-    slots: view.plan.slots,
-    verifyingSince: world.now,
-    now: world.now,
-  });
-  // A full or empty slot draws no current, and that is not a fault.
-  const cannotCharge = new Set(report.actions.filter((each) => each.action !== "make_safe").map((each) => each.slot));
-  const natural = ["charging_current_above_threshold", "soc_rising"];
-  return report.failures.filter(
-    (each) => each.status === "fail" && !(cannotCharge.has(each.slot) && natural.includes(each.conditionId)),
-  );
+  return problemsIn(await world.reading(), view.plan.slots).filter((each) => each.status === "fail");
 }
 
 type Rule = (world: World) => boolean | Promise<boolean>;
@@ -178,6 +191,9 @@ const sensorFaults: Rule = async (world) => {
   return true;
 };
 
+/** The partner may have asked while the case could not move yet, such as during a hazard question. */
+const ASKED_FOR: CommandBody = { type: "send_technician", reason: "The partner asked for a technician." };
+
 /** When the partner replaced the battery in a battery fault, or null if that is not done, or not the fix. */
 function batteryFixTriedAt(view: CaseView): SimTime | null {
   if (!view.plan.retireBadBattery || view.closing.awaitingRetirement.length > 0) return null;
@@ -186,19 +202,17 @@ function batteryFixTriedAt(view: CaseView): SimTime | null {
 }
 
 /**
- * The partner wants a technician instead of trying a fix or waiting for power.
- * The state machine leads there only through a verification, so it is passed
- * without running the gate. The reason names no cause: nothing was tried.
+ * True once the readings of the last half minute show no fault on any slot to
+ * verify, although there was one when the technician was called. One good
+ * reading is not enough: a loose connector has those too.
  */
-function leaveForTechnician(world: World, view: CaseView): boolean {
-  const base = {
-    type: "case_state_changed", simTime: world.now, sessionId: world.sessionId, actor: "system", caseId: view.caseId,
-  } as const;
-  world.append([
-    { ...base, from: view.state, to: "VERIFYING", reason: "The partner asked for a technician." },
-    { ...base, from: "VERIFYING", to: "DIAGNOSING", reason: `${NOTHING_TRIED} no fix was tried.` },
-  ]);
-  return true;
+async function looksNormalAgain(world: World, view: CaseView): Promise<boolean> {
+  const called = stateChanges(view).findLast((change) => change.to === "TECHNICIAN");
+  // Readings from before the call say nothing about what was done since.
+  if (called === undefined || world.now - called.simTime < NORMAL_FOR_MS) return false;
+  const recent = [...(await world.history(world.now - NORMAL_FOR_MS)), await world.reading()];
+  if (!recent.every((reading) => looksNormal(reading, view.plan.slots))) return false;
+  return !looksNormal(await world.before(called.seq).reading(), view.plan.slots);
 }
 
 /** Moves each case one step, if there is a step that needs nobody's input. */
@@ -231,15 +245,26 @@ const caseSteps: Rule = async (world) => {
       }
       case "PARTNER_FIX": {
         if (paused) break;
-        if (view.technicianRequested) return leaveForTechnician(world, view);
-        // The new battery is in, but nobody has said so. The gate finds out if it helped.
+        if (view.technicianRequested) return run(world, view, ASKED_FOR).ok;
         const triedAt = batteryFixTriedAt(view);
-        const due = triedAt !== null && world.now - triedAt >= FIX_SHOWS_AFTER_MS;
-        if (due && run(world, view, { type: "partner_says_fixed", slot: null, note: "The battery was replaced." }).ok) return true;
+        if (triedAt === null) {
+          const fix = fixCheck(view.actingCause);
+          const unsafe = fix !== null && (await ifAllowed(world, view, fix)).blocked !== null;
+          if (unsafe && run(world, view, { type: "send_technician", reason: "The step is not safe to do now." }).ok) return true;
+          break;
+        }
+        // The new battery is in, but nobody has said so. The gate finds out if it helped.
+        if (world.now - triedAt < FIX_SHOWS_AFTER_MS) break;
+        const reason = "The battery was replaced. Checking the readings.";
+        if (run(world, view, { type: "start_verification", reason }).ok) return true;
         break;
       }
+      case "TECHNICIAN":
+        if (paused || view.hadHazard || !(await looksNormalAgain(world, view))) break;
+        if (run(world, view, { type: "start_verification", reason: "Readings look normal again." }).ok) return true;
+        break;
       case "WAITING_POWER":
-        if (!paused && view.technicianRequested) return leaveForTechnician(world, view);
+        if (!paused && view.technicianRequested) return run(world, view, ASKED_FOR).ok;
         if ((await world.reading()).supplyPresent === true && run(world, view, { type: "power_returned" }).ok) return true;
         break;
       case "VERIFYING": {

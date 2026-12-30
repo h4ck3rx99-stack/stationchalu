@@ -30,6 +30,8 @@ export function jobs(world: World): readonly Job[] {
       } else if (event.type === "technician_sign_off") {
         update((job) => job.caseId === event.caseId && job.technicianId === event.technicianId, "done");
       } else if ("evidence" in event && world.closings.some((closing) => closing.seq === event.seq)) {
+        // One who is there has done the work, even if nobody asked for a sign-off.
+        update((job) => job.caseId === event.caseId && job.status === "on_site", "done");
         update((job) => job.caseId === event.caseId, "cancelled");
       }
     }

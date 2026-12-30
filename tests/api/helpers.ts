@@ -157,10 +157,12 @@ export async function followTheScreens(browser: Browser, id = "case-1", minutes 
         await browser.do({ type: "answer_check", checkId: view.partnerFix.id, answer: honestAnswer(state, view, view.partnerFix.id) });
       }
     } else if (view.state === "TECHNICIAN" || view.state === "HAZARD") {
-      await browser.do({ type: "technician_arrive" });
+      const job = state.jobCards.find((each) => each.caseId === id && (each.status === "en_route" || each.status === "on_site"));
+      if (job?.status === "en_route") await browser.do({ type: "technician_arrive" });
       later(20 * SECOND);
       if (fault !== undefined) await browser.do({ type: "repair", faultId: fault.faultId });
-      await browser.do({ type: "sign_off" });
+      // Refused while a slot is still hot. The same technician tries again later.
+      await browser.send({ type: "sign_off" });
     } else if (view.state === "WAITING_POWER" && fault !== undefined) {
       later(2 * MINUTE);
       await browser.do({ type: "repair", faultId: fault.faultId });

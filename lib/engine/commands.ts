@@ -15,6 +15,7 @@ import {
   type StationReading,
 } from "../../core/types";
 import { failuresNow, lookAtGate, report, run } from "./advance";
+import { stillHot } from "./cooling";
 import { compareSwap, fixCheck, focusSlot, pendingCheck, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { faultsInPlace } from "./facts";
 import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
@@ -323,11 +324,22 @@ function technicianArrives(world: World, caseId: string | null): Outcome {
   return done;
 }
 
-function signOff(world: World, command: Extract<EngineCommand, { type: "sign_off" }>): Outcome {
+async function signOff(world: World, command: Extract<EngineCommand, { type: "sign_off" }>): Promise<Outcome> {
   const view = pickCase(world, command.caseId, (each) => activeJob(world, each)?.status === "on_site");
   if (view === undefined) return noCase;
   const job = activeJob(world, view);
   if (job?.status !== "on_site") return refuse("not_here", "A technician must be at the station to sign off.");
+  if (view.state === "VERIFYING") return refuse("already_checking", "The readings are being checked already. No sign-off is needed.");
+  // The same technician stays until it is safe, instead of a second one coming for the same slot.
+  const hot = await stillHot(world, view.plan.slots);
+  if (hot !== null) {
+    const { slot, measured, silent } = hot;
+    const code = silent ? "hot_and_silent" : "not_cooling";
+    const message = silent
+      ? `Slot ${slot} was at ${measured} °C when its readings stopped. Wait until they are back.`
+      : `Slot ${slot} is still ${measured} °C and not cooling.`;
+    return refuse(code, message, { code, conditionId: null, slot, measured, unit: "°C", message });
+  }
   return fromTransition(
     run(world, view, {
       type: "technician_sign_off",

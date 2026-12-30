@@ -39,13 +39,18 @@ function lastSignOff(world: World, slot: SlotNumber): SimTime | null {
   return event?.simTime ?? null;
 }
 
-/**
- * True only if the slot was signed off while it was this hot, and since then it
- * has held the same battery, shown no new error and fallen in every reading.
- */
 export async function isCoolingAfterSignOff(world: World, slot: SlotNumber): Promise<boolean> {
   const signedOff = lastSignOff(world, slot);
-  if (signedOff === null || world.now - signedOff > LONGEST_COOLING_MS) return false;
+  return signedOff !== null && isCoolingSince(world, slot, signedOff);
+}
+
+/**
+ * True only if the slot was this hot at `signedOff`, and since then it has held
+ * the same battery, shown no new error and fallen in every reading. With the
+ * present time it says whether a sign-off now would hold.
+ */
+async function isCoolingSince(world: World, slot: SlotNumber, signedOff: SimTime): Promise<boolean> {
+  if (world.now - signedOff > LONGEST_COOLING_MS) return false;
   const then = (await world.readingAt(signedOff)).slots[slot];
   const now = (await world.reading()).slots[slot];
 
@@ -77,4 +82,27 @@ export async function lastKnownIfSilent(world: World, slot: SlotNumber): Promise
   if (now.status !== null && now.battery === null) return null;
   const seen = Math.min(now.lastSeen ?? world.now, world.now) - 1;
   return seen < 0 ? null : (await world.readingAt(seen)).slots[slot];
+}
+
+export interface StillHot {
+  readonly slot: SlotNumber;
+  /** The temperature over its limit, in degrees Celsius. */
+  readonly measured: number;
+  /** It was that hot when its readings stopped, and nothing is known since. */
+  readonly silent: boolean;
+}
+
+/** The first of these slots that must not be signed off now, because it is hot and not cooling. */
+export async function stillHot(world: World, slots: readonly SlotNumber[]): Promise<StillHot | null> {
+  const reading = await world.reading();
+  for (const slot of slots) {
+    const last = await lastKnownIfSilent(world, slot);
+    const seen = [reading.slots[slot], last].find((each) => each !== null && FIELDS.some((field) => isHot(each, field)));
+    if (seen === undefined || seen === null) continue;
+    const silent = seen === last;
+    if (!silent && (await isCoolingSince(world, slot, world.now))) continue;
+    const field = FIELDS.find((each) => isHot(seen, each)) ?? "batteryTemp";
+    return { slot, measured: seen[field] ?? LIMITS[field], silent };
+  }
+  return null;
 }
