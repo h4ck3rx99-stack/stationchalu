@@ -175,3 +175,36 @@ export async function followTheScreens(browser: Browser, id = "case-1", minutes 
   }
   throw new Error(`Not closed in ${minutes} minutes: ${path.join(" > ")}; ${JSON.stringify(theCase(await browser.state(), id).checklist)}`);
 }
+
+/**
+ * What each open case waits for, or null for a case that nobody will ever move:
+ * nothing the partner may do, no technician on the way or here, and no power to
+ * wait for. Ask only after things had time to settle.
+ */
+export function waitingFor(state: AppState): { id: string; for: string | null }[] {
+  const job = (id: string): boolean =>
+    state.jobCards.some((each) => each.caseId === id && (each.status === "en_route" || each.status === "on_site"));
+  return state.cases.filter((view) => view.state !== "CLOSED").map((view) => {
+    const partnerActions = (view.checklist?.actions ?? []).filter(({ action }) => !["wait", "make_safe", "sign_off_hazard"].includes(action));
+    const hazard = state.cases.find((each) => each.hazard.status === "active");
+    let reason: string | null = null;
+    if (job(view.id)) reason = "technician";
+    else if (view.noTechnicianFree) reason = "a free technician: operations can see it";
+    else if (view.currentCheck !== null) reason = "check";
+    else if (view.partnerFix !== null) reason = "partner fix";
+    else if (partnerActions.length > 0) reason = "battery";
+    else if (view.state === "WAITING_POWER" && state.readings.supplyPresent === false) reason = "power";
+    else if (hazard !== undefined && hazard.id !== view.id && job(hazard.id)) reason = "technician for the hazard";
+    return { id: `${view.id} ${view.state}`, for: reason };
+  });
+}
+
+/** Nobody does anything for this many simulated minutes. The screens keep polling. */
+export async function leaveAlone(browser: Browser, simMinutes = 60): Promise<AppState> {
+  let state = await browser.state();
+  for (let waited = 0; waited < simMinutes; waited += 4) {
+    later((4 * MINUTE) / state.clock.speed);
+    state = await browser.state();
+  }
+  return state;
+}

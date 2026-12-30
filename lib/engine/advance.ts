@@ -36,6 +36,8 @@ const GATE_LEAD_MS = 30_000;
 const FIX_SHOWS_AFTER_MS = 60_000;
 /** Our assumption: a slot that looks normal for this long is worth checking. The gate still decides. */
 const NORMAL_FOR_MS = 30_000;
+/** After this long without readings, a check that needs someone gets a technician. */
+const SILENT_FOR_MS = 10 * 60_000;
 /** Far more than any real chain of events. Reaching it means a rule repeats itself. */
 const MAX_STEPS = 60;
 
@@ -194,6 +196,29 @@ const sensorFaults: Rule = async (world) => {
 /** The partner may have asked while the case could not move yet, such as during a hazard question. */
 const ASKED_FOR: CommandBody = { type: "send_technician", reason: "The partner asked for a technician." };
 
+const NO_READINGS: CommandBody = {
+  type: "send_technician",
+  reason: "No readings for 10 minutes, and the partner cannot go on.",
+};
+
+const CANNOT_SEE_POWER: CommandBody = {
+  type: "send_technician",
+  reason: "No readings for 10 minutes, so nobody would see the power return.",
+};
+
+/** The partner asked during the check that is running now, but it could not end then. */
+function askedDuringCheck(view: CaseView): boolean {
+  const began = stateChanges(view).findLast((change) => change.to === "VERIFYING")?.seq ?? Infinity;
+  return view.timeline.some(({ event, accepted }) => accepted && event.type === "technician_requested" && event.seq > began);
+}
+
+/** The station, or a slot that something is left to do about, has said nothing for 10 minutes. */
+async function isSilent(world: World, view: CaseView, actions: readonly GateAction[]): Promise<boolean> {
+  const { lastSeen, slots } = await world.reading();
+  const heard = [lastSeen, ...actions.flatMap(({ slot }) => (slot === null ? [] : [slots[slot].lastSeen]))];
+  return heard.some((time) => world.now - (time ?? stateChanges(view).at(-1)?.simTime ?? world.now) >= SILENT_FOR_MS);
+}
+
 /** When the partner replaced the battery in a battery fault, or null if that is not done, or not the fix. */
 function batteryFixTriedAt(view: CaseView): SimTime | null {
   if (!view.plan.retireBadBattery || view.closing.awaitingRetirement.length > 0) return null;
@@ -257,13 +282,21 @@ const caseSteps: Rule = async (world) => {
       case "WAITING_POWER":
         if (!paused && view.technicianRequested) return run(world, view, ASKED_FOR).ok;
         if ((await world.reading()).supplyPresent === true && run(world, view, { type: "power_returned" }).ok) return true;
+        // Nobody would see the power return. A silent station is a fault of its own.
+        if (!paused && (await isSilent(world, view, [])) && run(world, view, CANNOT_SEE_POWER).ok) return true;
         break;
       case "VERIFYING": {
-        const { result } = await lookAtGate(world, view);
+        // A request from before this check was for the visit that led to it.
+        if (!paused && askedDuringCheck(view)) return run(world, view, ASKED_FOR).ok;
+        const { result, actions } = await lookAtGate(world, view);
         if (result?.ok && result.events.length > 0) {
           world.append(result.events);
           return true;
         }
+        // The partner may not touch a slot whose temperature is not known. With
+        // nothing left to do, the gate itself ends a silent check.
+        const stranded = !paused && actions.length > 0 && (await isSilent(world, view, actions));
+        if (stranded && run(world, view, NO_READINGS).ok) return true;
         break;
       }
     }

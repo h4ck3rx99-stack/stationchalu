@@ -196,12 +196,27 @@ function rankNow(world: World, view: CaseView): Promise<readonly DiagnosedCause[
 const STILL_DIAGNOSING: readonly CaseState[] = ["REPORTED", "DIAGNOSING", "REOPENED"];
 
 /**
+ * The move to a technician out of a check or a wait for power, if the station
+ * was silent then.
+ * What had been wrong before is no longer the first problem: this technician
+ * must be one who can bring the station back.
+ */
+async function calledInSilence(world: World, changes: readonly StateChange[]): Promise<StateChange | undefined> {
+  const last = changes.findLast((change) => change.to === "TECHNICIAN" || change.to === "DIAGNOSING");
+  if (last?.to !== "TECHNICIAN" || (last.from !== "VERIFYING" && last.from !== "WAITING_POWER")) return undefined;
+  const { lastSeen, readAt } = await world.readingAt(last.simTime);
+  return lastSeen === null || readAt - lastSeen > THRESHOLDS.staleAfterMs ? last : undefined;
+}
+
+/**
  * The ranking to show and to act on. Once a decision was made it stays as it
  * was at that moment: a repaired slot says nothing about what had been wrong.
  */
 export async function ranking(world: World, view: CaseView): Promise<readonly DiagnosedCause[]> {
   if (STILL_DIAGNOSING.includes(view.state)) return rankNow(world, view);
-  const decided = stateChanges(view).findLast((change) => STILL_DIAGNOSING.includes(change.from));
+  const changes = stateChanges(view);
+  const decided =
+    (await calledInSilence(world, changes)) ?? changes.findLast((change) => STILL_DIAGNOSING.includes(change.from));
   if (decided === undefined) return rankNow(world, view);
   const key = `${view.caseId}@${decided.seq}`;
   const known = world.memory.rankings.get(key);

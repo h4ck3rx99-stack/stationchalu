@@ -5,7 +5,7 @@ import { physicalView } from "../../core/sim";
 import type { Db } from "../../lib/db";
 import type { AppState } from "../../lib/engine";
 import { coreEvents, fromRow } from "../../lib/engine/events";
-import { Browser, MINUTE, SECOND, later, startServer, stopServer } from "./helpers";
+import { Browser, MINUTE, SECOND, later, leaveAlone, startServer, stopServer, waitingFor } from "./helpers";
 
 /** Small seeded generator (mulberry32), so a failure can be repeated from its run number. */
 function random(seed: number): () => number {
@@ -80,6 +80,8 @@ export function randomSessions(from: number, count: number): void {
     // The engine reports an impossible command here. None may ever happen.
     const errors = vi.spyOn(console, "error");
     let closings = 0;
+    /** The different things that open cases were waiting for in the end. */
+    const ends = new Set<string>();
     for (let run = from; run < from + count; run += 1) {
       later(2 * SECOND);
       const next = random(run);
@@ -133,7 +135,13 @@ export function randomSessions(from: number, count: number): void {
         expect(state.station.status === "blocked", story).toBe(hazard || state.cases.some((view) => view.state === "HAZARD"));
         if (hazard) expect(state.cases.every((view) => view.currentCheck === null && view.partnerFix === null), story).toBe(true);
       }
+      // LIVE: whatever happened, nothing may be left waiting for nobody.
+      for (const end of waitingFor(await leaveAlone(b))) {
+        expect(end.for, `run ${run}: ${end.id} waits for nobody: ${trace.slice(-12).join(" > ")}`).not.toBeNull();
+        ends.add(end.for ?? "");
+      }
     }
+    expect(ends.size).toBeGreaterThan(2);
     expect(errors.mock.calls.map((call) => String(call[2] ?? call[1]))).toEqual([]);
     expect(closings).toBeGreaterThan(count / 6);
   }, 60_000);

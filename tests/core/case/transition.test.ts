@@ -63,7 +63,7 @@ const EXPECTED: Record<CaseState, Partial<Record<CommandType, CaseState>>> = {
   PARTNER_FIX: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "PARTNER_FIX" },
   WAITING_POWER: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", power_returned: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "WAITING_POWER" },
   TECHNICIAN: { start_verification: "VERIFYING", request_technician: "TECHNICIAN", assign_technician: "TECHNICIAN", partner_says_fixed: "VERIFYING", technician_sign_off: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "TECHNICIAN" },
-  VERIFYING: { request_technician: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "VERIFYING", run_gate: "VERIFYING" },
+  VERIFYING: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "VERIFYING", run_gate: "VERIFYING" },
   HAZARD: { request_technician: "HAZARD", assign_technician: "HAZARD", technician_sign_off: "VERIFYING", report_hazard: "HAZARD" },
   CLOSED: { reopen: "REOPENED" },
   REOPENED: { start_diagnosis: "DIAGNOSING", request_technician: "REOPENED", report_hazard: "HAZARD", ask_hazard_question: "REOPENED" },
@@ -201,6 +201,22 @@ describe("verification that the system starts", () => {
     s.do({ type: "answer_hazard_question", answer: "no" });
     expect(s.view().hadHazard).toBe(false);
     expect(s.try({ type: "start_verification", reason: "x" }).ok).toBe(true);
+  });
+
+  it.each([
+    { type: "request_technician" },
+    { type: "send_technician", reason: "No readings for 10 minutes." },
+  ] as const)("$type ends a running check, blames no cause, and the next check starts from the beginning", (command) => {
+    const s = inState("VERIFYING");
+    s.wait(2 * MINUTE + 50 * SECOND).do(command);
+    expect(s.view()).toMatchObject({ state: "TECHNICIAN", round: 1, failedFixes: [], verifyingSince: null, rejected: [] });
+    expect(s.gate()).toMatchObject({ ok: false, code: "wrong_state" });
+    s.wait(5 * SECOND).do({ type: "start_verification", reason: "Readings look normal again." });
+    // 2 min 50 s of the first check count for nothing.
+    s.wait(3 * MINUTE - 1).gate();
+    expect(s.view().state).toBe("VERIFYING");
+    s.wait(5 * SECOND).gate();
+    expect(s.view().state).toBe("CLOSED");
   });
 
   it("asking for a technician blames no cause and starts no new round", () => {

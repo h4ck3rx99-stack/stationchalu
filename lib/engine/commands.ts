@@ -375,7 +375,12 @@ async function applyCommand(world: World, command: EngineCommand): Promise<Outco
       return sayFixed(world, command.caseId);
     case "request_technician": {
       const view = pickCase(world, command.caseId, () => true);
-      return view === undefined ? noCase : fromTransition(run(world, view, { type: "request_technician" }));
+      if (view === undefined) return noCase;
+      const job = activeJob(world, view);
+      if (job === undefined || view.state === "CLOSED") return fromTransition(run(world, view, { type: "request_technician" }));
+      // Asking again must not send a second one, or end a check for nothing.
+      const message = job.status === "on_site" ? "The technician is already here." : "A technician is already on the way.";
+      return { ...done, notice: { code: "technician_already_sent", conditionId: null, slot: null, measured: null, unit: null, message } };
     }
     case "technician_arrive":
       return technicianArrives(world, command.caseId);

@@ -48,7 +48,11 @@ export type CommandBody =
   | { readonly type: "assign_technician"; readonly technicianId: string; readonly jobCardId: string }
   | { readonly type: "partner_says_fixed"; readonly slot: SlotNumber | null; readonly note: string | null }
   | { readonly type: "power_returned" }
-  /** The system sends a technician instead of waiting for the partner's fix or for power. */
+  /**
+   * The system sends a technician instead of waiting for the partner's fix, for
+   * power, or in a check that nobody can move on. It ends that check and blames
+   * no cause; the next one starts from the beginning.
+   */
   | { readonly type: "send_technician"; readonly reason: string }
   /**
    * The system starts the gate because of what it saw, not because anyone said
@@ -117,7 +121,7 @@ function sameProblem(a: readonly SlotNumber[], b: readonly SlotNumber[]): boolea
 const BEING_FIXED: readonly CaseState[] = ["PARTNER_FIX", "WAITING_POWER", "TECHNICIAN"];
 
 /** States that a technician can be sent from, besides after a hazard. */
-const BEFORE_TECHNICIAN: readonly CaseState[] = ["DIAGNOSING", "PARTNER_FIX", "WAITING_POWER"];
+const BEFORE_TECHNICIAN: readonly CaseState[] = ["DIAGNOSING", "PARTNER_FIX", "WAITING_POWER", "VERIFYING"];
 
 /** Commands that still work while the hazard question is open. */
 const DURING_QUESTION: readonly CommandType[] = [
@@ -228,7 +232,7 @@ export function transition(view: CaseView, command: Command): TransitionResult {
       return accept([move(state, "VERIFYING", "Power is back. Checking the readings.")]);
 
     case "send_technician":
-      if (state !== "PARTNER_FIX" && state !== "WAITING_POWER") return wrongState();
+      if (state === "DIAGNOSING" || !BEFORE_TECHNICIAN.includes(state)) return wrongState();
       return accept([move(state, "TECHNICIAN", command.reason)]);
 
     case "start_verification":
