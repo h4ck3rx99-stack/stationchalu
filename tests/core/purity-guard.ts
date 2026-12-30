@@ -90,6 +90,12 @@ function isAllowedDateUse(node: ts.Identifier): boolean {
   return !args.some((arg) => ts.isSpreadElement(arg));
 }
 
+/** Math may only appear as `Math.name`; aliasing, passing or destructuring it could hide Math.random. */
+function isAllowedMathUse(node: ts.Identifier): boolean {
+  const { parent } = node;
+  return ts.isPropertyAccessExpression(parent) && parent.expression === node;
+}
+
 /**
  * Checks one core/ source file with the TypeScript AST. Returns violations;
  * empty means the file obeys the purity rules.
@@ -162,6 +168,8 @@ export function findPurityViolations(sourceText: string, filePath: string): Puri
         }
       } else if (FORBIDDEN_GLOBALS.has(node.text)) {
         add(node, "forbidden-global", `core/ must not use ${node.text}`);
+      } else if (node.text === "Math" && !isAllowedMathUse(node)) {
+        add(node, "math-alias", "core/ must not alias or pass Math; call allowed Math methods directly");
       }
     }
 

@@ -183,6 +183,11 @@ const eslintConfig = defineConfig([
           selector: "MemberExpression[object.name='Math'][property.name='random']",
           message: "core/ is pure: pass a seed/random source in instead of Math.random().",
         },
+        {
+          selector:
+            "Identifier[name='Math']:not(MemberExpression[computed=false][object.name='Math'][property.name!='random'] Identifier)",
+          message: "core/ is pure: do not alias or pass Math; call allowed Math methods directly.",
+        },
       ],
     },
   },
