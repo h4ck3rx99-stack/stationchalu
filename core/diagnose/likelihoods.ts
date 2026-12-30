@@ -8,6 +8,7 @@
  * No entry is 0, so no single observation can rule a cause out for good.
  */
 import { CAUSE_IDS, type CauseId, type CheckId } from "../types";
+import type { SwapCheckId } from "./confirm";
 
 export type FeatureId =
   | "link"
@@ -43,6 +44,16 @@ export const FAILED_FIX_FACTOR = 0.05;
  * the wrong battery, use the wrong slot or look before charging has started.
  */
 export const PARTNER_MISTAKE_RATE = 0.1;
+/**
+ * Our assumption: 1 in 20 when the readings agree with a swap answer. They
+ * rule out a misread light, but not that the "good" slot or battery was itself bad.
+ */
+export const CONFIRMED_MISTAKE_RATE = 0.05;
+/**
+ * Our assumption: 1 in 5, twice the usual rate, when the readings cannot back
+ * up a swap answer. Often that means the battery never moved as asked.
+ */
+export const UNCONFIRMED_MISTAKE_RATE = 0.2;
 
 /** How common each cause is before we know anything. Adds up to 1. */
 export const PRIORS: Readonly<Record<CauseId, { readonly p: number; readonly reason: string }>> = {
@@ -76,8 +87,9 @@ function row(numbers: ElevenNumbers, reason: string): LikelihoodRow {
  */
 function withMistakes<Id extends string>(
   block: Readonly<Record<Id, LikelihoodRow>>,
+  rate: number,
 ): Readonly<Record<Id, LikelihoodRow>> {
-  const mixed = (p: number): number => p * (1 - PARTNER_MISTAKE_RATE) + (1 - p) * PARTNER_MISTAKE_RATE;
+  const mixed = (p: number): number => p * (1 - rate) + (1 - p) * rate;
   return Object.fromEntries(
     Object.entries<LikelihoodRow>(block).map(([id, { reason, p }]) => [
       id,
@@ -88,6 +100,37 @@ function withMistakes<Id extends string>(
     ]),
   ) as Record<Id, LikelihoodRow>;
 }
+
+/** The two battery swaps, as if every answer were right. */
+const SWAP_ROWS = {
+  move_battery_to_good_slot: {
+    charges: row([0.6, 0.03, 0.03, 0.35, 0.95, 0.93, 0.93, 0.05, 0.15, 0.45, 0.93],
+      "The battery works elsewhere, so the fault stays with the slot."),
+    does_not_charge: row([0.4, 0.97, 0.97, 0.65, 0.05, 0.07, 0.07, 0.95, 0.85, 0.55, 0.07],
+      "The same battery fails in a good slot, so the battery is at fault."),
+  },
+  put_good_battery_in_bad_slot: {
+    charges: row([0.5, 0.03, 0.03, 0.35, 0.04, 0.2, 0.3, 0.95, 0.94, 0.85, 0.95],
+      "The slot can charge a good battery, so the first battery was at fault."),
+    does_not_charge: row([0.5, 0.97, 0.97, 0.65, 0.96, 0.8, 0.7, 0.05, 0.06, 0.15, 0.05],
+      "The slot fails with any battery: the definition of a failed charger."),
+  },
+} as const satisfies Record<string, LikelihoodBlock>;
+
+/**
+ * The swap rows once we have compared the answer with the readings. A conflict
+ * has no rows: that answer is not counted.
+ */
+const SWAP_LIKELIHOODS = {
+  confirmed: {
+    move_battery_to_good_slot: withMistakes(SWAP_ROWS.move_battery_to_good_slot, CONFIRMED_MISTAKE_RATE),
+    put_good_battery_in_bad_slot: withMistakes(SWAP_ROWS.put_good_battery_in_bad_slot, CONFIRMED_MISTAKE_RATE),
+  },
+  unconfirmed: {
+    move_battery_to_good_slot: withMistakes(SWAP_ROWS.move_battery_to_good_slot, UNCONFIRMED_MISTAKE_RATE),
+    put_good_battery_in_bad_slot: withMistakes(SWAP_ROWS.put_good_battery_in_bad_slot, UNCONFIRMED_MISTAKE_RATE),
+  },
+} as const;
 
 export const LIKELIHOODS = {
   // ---- From the readings ---------------------------------------------------
@@ -179,25 +222,16 @@ export const LIKELIHOODS = {
     blank: row([0.2, 0.95, 0.95, 0.15, 0.3, 0.05, 0.15, 0.05, 0.05, 0.05, 0.02],
       "A blank display means no power, or a dead charger."),
   },
-  // The next three allow for partner mistakes: see PARTNER_MISTAKE_RATE.
-  move_battery_to_good_slot: withMistakes({
-    charges: row([0.6, 0.03, 0.03, 0.35, 0.95, 0.93, 0.93, 0.05, 0.15, 0.45, 0.93],
-      "The battery works elsewhere, so the fault stays with the slot."),
-    does_not_charge: row([0.4, 0.97, 0.97, 0.65, 0.05, 0.07, 0.07, 0.95, 0.85, 0.55, 0.07],
-      "The same battery fails in a good slot, so the battery is at fault."),
-  }),
-  put_good_battery_in_bad_slot: withMistakes({
-    charges: row([0.5, 0.03, 0.03, 0.35, 0.04, 0.2, 0.3, 0.95, 0.94, 0.85, 0.95],
-      "The slot can charge a good battery, so the first battery was at fault."),
-    does_not_charge: row([0.5, 0.97, 0.97, 0.65, 0.96, 0.8, 0.7, 0.05, 0.06, 0.15, 0.05],
-      "The slot fails with any battery: the definition of a failed charger."),
-  }),
+  // The next three allow for partner mistakes: see PARTNER_MISTAKE_RATE. Once a
+  // swap answer is in, SWAP_LIKELIHOODS replaces the first two.
+  move_battery_to_good_slot: withMistakes(SWAP_ROWS.move_battery_to_good_slot, PARTNER_MISTAKE_RATE),
+  put_good_battery_in_bad_slot: withMistakes(SWAP_ROWS.put_good_battery_in_bad_slot, PARTNER_MISTAKE_RATE),
   reseat_connector: withMistakes({
     charges: row([0.15, 0.02, 0.02, 0.15, 0.06, 0.15, 0.8, 0.1, 0.06, 0.1, 0.93],
       "Improving after reseating is a main sign of a loose connector."),
     does_not_charge: row([0.85, 0.98, 0.98, 0.85, 0.94, 0.85, 0.2, 0.9, 0.94, 0.9, 0.07],
       "Reseating fixes most loose connectors, but not a badly worn one."),
-  }),
+  }, PARTNER_MISTAKE_RATE),
   clear_vents: {
     were_blocked: row([0.15, 0.12, 0.12, 0.12, 0.12, 0.8, 0.12, 0.12, 0.12, 0.25, 0.12],
       "Blocked vents are the usual reason for overheating, but some are blocked anyway."),
@@ -222,8 +256,17 @@ export function likelihoodBlock(id: EvidenceId): LikelihoodBlock {
  * reading narrows a feature down without settling it. Null when a value is
  * not in the table, which callers must treat as no evidence.
  */
-export function likelihood(id: EvidenceId, values: readonly string[], causeId: CauseId): number | null {
-  const block = likelihoodBlock(id);
+export function likelihood(
+  id: EvidenceId,
+  values: readonly string[],
+  causeId: CauseId,
+  /** For a swap answer: did the readings back it up? */
+  backing?: "confirmed" | "unconfirmed",
+): number | null {
+  const block: LikelihoodBlock =
+    backing !== undefined && Object.hasOwn(SWAP_ROWS, id)
+      ? SWAP_LIKELIHOODS[backing][id as SwapCheckId]
+      : likelihoodBlock(id);
   let total = 0;
   for (const value of values) {
     if (!Object.hasOwn(block, value)) return null;

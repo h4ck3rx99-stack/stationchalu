@@ -9,6 +9,7 @@ import {
   type CheckId,
   type RankedCause,
 } from "../types";
+import type { SwapOutcome } from "./confirm";
 import { supersededChecks } from "./features";
 import { isModelledAnswer, likelihoodBlock } from "./likelihoods";
 
@@ -18,6 +19,8 @@ export interface AskedCheck {
   readonly round: number;
   /** Null while we wait for the answer. */
   readonly answer: CheckAnswerId | null;
+  /** For a battery-swap answer: how it compared with the readings. */
+  readonly outcome?: SwapOutcome;
 }
 
 export interface CheckHistory {
@@ -48,7 +51,19 @@ export function expectedGainBits(ranking: readonly RankedCause[], checkId: Check
 }
 
 /**
+ * What to do after a swap answer the readings contradict: ask once more, and
+ * after a second conflict in the case never again. Null means no conflict.
+ */
+export function afterConflict(asked: readonly AskedCheck[], checkId: CheckId): "ask_again" | "use_readings" | null {
+  const asks = asked.filter((a) => a.checkId === checkId);
+  const conflicts = asks.filter((a) => a.outcome === "conflict").length;
+  if (conflicts >= 2) return "use_readings";
+  return conflicts === 1 && asks.at(-1)?.outcome === "conflict" ? "ask_again" : null;
+}
+
+/**
  * The most informative check per second, or null when nothing useful is left.
+ * A check to ask again after a conflict comes first: the batteries are still in place.
  * `allowedChecks` comes from the safety module; this function never adds to it.
  */
 export function nextCheck(
@@ -56,6 +71,9 @@ export function nextCheck(
   allowedChecks: readonly CheckDefinition[],
   history: CheckHistory,
 ): CheckDefinition | null {
+  const again = allowedChecks.find((check) => afterConflict(history.asked, check.id) === "ask_again");
+  if (again !== undefined) return again;
+
   const askedThisRound = new Set(
     history.asked.filter((a) => a.round === history.currentRound).map((a) => a.checkId),
   );
@@ -72,6 +90,7 @@ export function nextCheck(
   for (const checkId of CHECK_IDS) {
     const check = allowedChecks.find((allowed) => allowed.id === checkId);
     if (check === undefined || askedThisRound.has(checkId) || redundant.has(checkId)) continue;
+    if (afterConflict(history.asked, checkId) === "use_readings") continue;
     const gain =
       expectedGainBits(ranking, checkId) * (answeredBefore.has(checkId) ? REPEAT_GAIN_FACTOR : 1);
     if (gain < MIN_USEFUL_GAIN_BITS) continue;

@@ -3,11 +3,12 @@ import { CAUSE_IDS, MAX_CHECKS_PER_ROUND, TOP_CAUSE_THRESHOLD, type CheckId } fr
 import { rank } from "../../../core/diagnose";
 import { MINUTE, SECOND } from "../sim/helpers";
 import { ALL_CHECKS, answer } from "./helpers";
-import { runFlow, simReading, TIMED_CHECKS, truthfulAnswer } from "./sim-flow";
+import { runFlow, runLiveFlow, simReading, TIMED_CHECKS, truthfulAnswer } from "./sim-flow";
 
 // C0 is left out: it means "not on our list", so it has no signs of its own.
 const LISTED = CAUSE_IDS.filter((id) => id !== "C0");
-const VARIANTS = ["seed-a", "seed-b", "seed-c"].flatMap((seed) =>
+const SEEDS = ["seed-a", "seed-b", "seed-c"];
+const VARIANTS = SEEDS.flatMap((seed) =>
   [2, 3, 6].flatMap((minutes) =>
     [TIMED_CHECKS, ALL_CHECKS].map((checks) => ({ seed, afterMs: minutes * MINUTE, checks })),
   ),
@@ -21,11 +22,22 @@ describe("simulator readings with truthful answers", () => {
     }
   });
 
-  it.each(["C4", "C7"] as const)("%s reaches 80% within one round of checks", (causeId) => {
-    for (const options of VARIANTS) {
-      const { ranking, asked } = runFlow(causeId, options);
+  it.each(["C4", "C7"] as const)("%s reaches 80% within one round when the readings confirm the swaps", (causeId) => {
+    for (const seed of SEEDS) {
+      const { ranking, asked } = runLiveFlow(causeId, { seed });
+      expect(ranking[0].causeId).toBe(causeId);
       expect(ranking[0].probability).toBeGreaterThanOrEqual(TOP_CAUSE_THRESHOLD);
       expect(asked.length).toBeLessThanOrEqual(MAX_CHECKS_PER_ROUND);
+      expect(asked.some((a) => a.outcome === "confirmed")).toBe(true);
+    }
+  });
+
+  it("without confirmation C4 still reaches 80%, but C7 is first and stays unsure", () => {
+    for (const seed of SEEDS) {
+      expect(runLiveFlow("C4", { seed, moves: false }).ranking[0].probability).toBeGreaterThanOrEqual(TOP_CAUSE_THRESHOLD);
+      const [top] = runLiveFlow("C7", { seed, moves: false }).ranking;
+      expect(top.causeId).toBe("C7");
+      expect(top.probability).toBeLessThan(TOP_CAUSE_THRESHOLD);
     }
   });
 
@@ -56,17 +68,19 @@ describe("one wrong answer", () => {
     ["C4", "move_battery_to_good_slot", "does_not_charge"],
     ["C4", "put_good_battery_in_bad_slot", "charges"],
     ["C7", "move_battery_to_good_slot", "charges"],
-  ] as const)("does not make a wrong cause confident: %s, %s", (causeId, checkId, value) => {
+    ["C7", "put_good_battery_in_bad_slot", "does_not_charge"],
+  ] as const)("does not by itself make a wrong cause confident, even unconfirmed: %s, %s", (causeId, checkId, value) => {
     expect(afterOne(causeId, checkId, value).probability).toBeLessThan(TOP_CAUSE_THRESHOLD);
   });
 
-  it("KNOWN LIMIT: a good battery wrongly said to fail still makes C4 confident in a C7 case", () => {
-    // The readings alone already put C4 near 65%, so this one answer is enough.
-    // It was 87% before we allowed for mistakes. The gate is the backstop.
-    const top = afterOne("C7", "put_good_battery_in_bad_slot", "does_not_charge");
-    expect(top.causeId).toBe("C4");
-    expect(top.probability).toBeGreaterThan(TOP_CAUSE_THRESHOLD);
-    expect(top.probability).toBeLessThan(0.82);
+  it("KNOWN LIMIT: with no readings to compare, a wrong swap answer can still mislead a C7 case", () => {
+    // The wrong answer alone now gives C4 78% (81.5% before). A truthful "reseating
+    // did not help" then takes C4 past 80%. The verification gate is the backstop.
+    const { ranking, asked } = runLiveFlow("C7", { moves: false, wrong: ["put_good_battery_in_bad_slot"] });
+    expect(asked.map((a) => a.outcome)).toEqual(["unconfirmed", undefined]);
+    expect(ranking[0].causeId).toBe("C4");
+    expect(ranking[0].probability).toBeGreaterThan(TOP_CAUSE_THRESHOLD);
+    expect(ranking[0].probability).toBeLessThan(0.86);
   });
 
   it.each(["move_battery_to_good_slot", "put_good_battery_in_bad_slot", "reseat_connector"] as const)(
@@ -78,4 +92,35 @@ describe("one wrong answer", () => {
       }
     },
   );
+});
+
+describe("wrong swap answers when the batteries really moved", () => {
+  const MOVE = "move_battery_to_good_slot";
+  const PUT = "put_good_battery_in_bad_slot";
+  const CASES = (["C4", "C7"] as const).flatMap((causeId) =>
+    ([[MOVE], [PUT], [MOVE, PUT]] as CheckId[][]).map((wrong) => ({ causeId, wrong })),
+  );
+
+  it.each(CASES)("$causeId, wrong $wrong: no wrong cause becomes confident", ({ causeId, wrong }) => {
+    for (const seed of SEEDS) {
+      const { ranking, asked } = runLiveFlow(causeId, { seed, wrong });
+      expect(ranking[0].causeId === causeId || ranking[0].probability < TOP_CAUSE_THRESHOLD).toBe(true);
+      for (const id of [MOVE, PUT]) {
+        const outcomes = asked.filter((a) => a.checkId === id).map((a) => a.outcome);
+        // Every wrong answer is caught, asked again once, and then left alone.
+        if (outcomes.length > 0) {
+          expect(outcomes).toEqual(wrong.includes(id as CheckId) ? ["conflict", "conflict"] : ["confirmed"]);
+        }
+      }
+    }
+  });
+
+  it("KNOWN LIMIT: ranking on the live reading after a swap loses the original fault", () => {
+    // The new battery charges, so the slot looks healthy. Callers must pass the
+    // reading from before the first swap, as DiagnosisInput says.
+    const live = (restore: boolean) => runLiveFlow("C7", { symptoms: "live", restore }).ranking[0].causeId;
+    expect(live(false)).not.toBe("C7");
+    expect(live(true)).not.toBe("C7");
+    expect(runLiveFlow("C7", { restore: true }).ranking[0].causeId).toBe("C7");
+  });
 });

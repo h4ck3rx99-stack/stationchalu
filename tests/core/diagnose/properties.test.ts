@@ -37,7 +37,7 @@ function randomInput(next: () => number): DiagnosisInput {
     history: [reading(NOW - 20_000), reading(NOW - 10_000)],
     affectedSlots: some<SlotNumber>(SLOT_NUMBERS),
     answers: some([...CHECK_IDS, ...CHECK_IDS]).map((id) =>
-      answer(id, pick(["not_sure", "unheard_of", ...Object.keys(LIKELIHOODS[id])]), { observedAtSimTime: Math.floor(next() * 5) }),
+      answer(id, pick(["not_sure", "unheard_of", ...Object.keys(LIKELIHOODS[id])]), { observedAtSimTime: NOW - Math.floor(next() * 5), askedAtSimTime: pick([undefined, NOW - 25_000, NOW - 15_000]) }),
     ),
     failedFixes: some([...CAUSE_IDS, ...CAUSE_IDS]),
   };

@@ -59,17 +59,18 @@ describe("hand-worked examples", () => {
   });
 
   it("6. a good battery also fails in the bad slot", () => {
-    // 1 in 10 of these answers is the wrong way round, so P = .9p + .1(1-p) = .1 + .8p:
-    // C4 .1+.8x.96=.868 and C7 .1+.8x.05=.14, and so on.
-    // C0 .05x.500=.02500  C1 .12x.876=.10512  C2 .08x.876=.07008  C3 .08x.620=.04960
-    // C4 .17x.868=.14756  C5 .10x.740=.07400  C6 .16x.660=.10560  C7 .08x.140=.01120
-    // C8 .08x.148=.01184  C9 .02x.220=.00440  C10 .06x.140=.00840
-    // total .6128, so C4 = .14756/.6128 = .2408 and C7 = .01120/.6128 = .0183
+    // No readings to compare with, so the answer is unconfirmed and 1 in 5 of
+    // them is taken to be the wrong way round: P = .8p + .2(1-p) = .2 + .6p.
+    // C4 .2+.6x.96=.776 and C7 .2+.6x.05=.23, and so on.
+    // C0 .05x.500=.02500  C1 .12x.782=.09384  C2 .08x.782=.06256  C3 .08x.590=.04720
+    // C4 .17x.776=.13192  C5 .10x.680=.06800  C6 .16x.620=.09920  C7 .08x.230=.01840
+    // C8 .08x.236=.01888  C9 .02x.290=.00580  C10 .06x.230=.01380
+    // total .5846, so C4 = .13192/.5846 = .2257 and C7 = .01840/.5846 = .0315
     const ranking = rank({
       ...NOTHING, answers: [answer("put_good_battery_in_bad_slot", "does_not_charge")],
     });
-    expect(p(ranking, "C4")).toBeCloseTo(0.2408, 4);
-    expect(p(ranking, "C7")).toBeCloseTo(0.0183, 4);
+    expect(p(ranking, "C4")).toBeCloseTo(0.2257, 4);
+    expect(p(ranking, "C7")).toBeCloseTo(0.0315, 4);
   });
 
   it("7. everything stale", () => {
@@ -150,11 +151,11 @@ describe("textbook signs", () => {
     const before = rank({ reading, affectedSlots: [3], answers: [] });
     const start = p(before, "C4") / p(before, "C7");
     // Bayes: the ratio is multiplied by P(answer | C4) / P(answer | C7).
-    // With 1 in 10 answers the wrong way round, .95 -> .86, .05 -> .14, .04 -> .132, .96 -> .868.
-    expect(ratio("move_battery_to_good_slot", "charges")).toBeCloseTo((start * 0.86) / 0.14, 6);
-    expect(ratio("move_battery_to_good_slot", "does_not_charge")).toBeCloseTo((start * 0.14) / 0.86, 6);
-    expect(ratio("put_good_battery_in_bad_slot", "charges")).toBeCloseTo((start * 0.132) / 0.86, 6);
-    expect(ratio("put_good_battery_in_bad_slot", "does_not_charge")).toBeCloseTo((start * 0.868) / 0.14, 6);
+    // Unconfirmed, so 1 in 5 is the wrong way round: .95 -> .77, .05 -> .23, .04 -> .224, .96 -> .776.
+    expect(ratio("move_battery_to_good_slot", "charges")).toBeCloseTo((start * 0.77) / 0.23, 6);
+    expect(ratio("move_battery_to_good_slot", "does_not_charge")).toBeCloseTo((start * 0.23) / 0.77, 6);
+    expect(ratio("put_good_battery_in_bad_slot", "charges")).toBeCloseTo((start * 0.224) / 0.77, 6);
+    expect(ratio("put_good_battery_in_bad_slot", "does_not_charge")).toBeCloseTo((start * 0.776) / 0.23, 6);
   });
 });
 
