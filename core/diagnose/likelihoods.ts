@@ -98,12 +98,12 @@ export const LIKELIHOODS = {
       "Normal charging fits an offline station, or a hot battery still charging."),
   },
   batteryVoltage: {
-    zero: row([0.15, 0.2, 0.2, 0.05, 0.2, 0.05, 0.4, 0.6, 0.05, 0.03, 0.01],
-      "Protection opens the battery's output, and a loose contact also reads nothing."),
+    zero: row([0.15, 0.2, 0.2, 0.05, 0.35, 0.05, 0.4, 0.45, 0.05, 0.03, 0.01],
+      "Protection can open the battery's output, a loose contact reads nothing, and a dead charger often cannot measure, because the meter is part of it."),
     very_low: row([0.1, 0.05, 0.05, 0.1, 0.03, 0.02, 0.05, 0.1, 0.9, 0.02, 0.01],
       "Very low but not zero is the definition of a deeply discharged battery."),
-    normal: row([0.75, 0.75, 0.75, 0.85, 0.77, 0.93, 0.55, 0.3, 0.05, 0.95, 0.98],
-      "A normal voltage nearly clears C8 and makes C7 less likely."),
+    normal: row([0.75, 0.75, 0.75, 0.85, 0.62, 0.93, 0.55, 0.45, 0.05, 0.95, 0.98],
+      "A normal voltage nearly clears C8. It says less about C7, because some protection trips block only charging and leave the voltage in place."),
   },
   chargerTemp: {
     normal: row([0.85, 0.92, 0.92, 0.85, 0.88, 0.03, 0.92, 0.92, 0.92, 0.6, 0.92],
