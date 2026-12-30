@@ -1,6 +1,7 @@
 import { hasInstruction } from "./instructions";
 import { scanNeverAllowed, type NeverAllowedReason } from "./never-allowed";
 import { normaliseText } from "./normalise";
+import { isStatementOfFact } from "./statement";
 
 export const MAX_LLM_TEXT_LENGTH = 200;
 export const MAX_SUMMARY_LENGTH = 1500;
@@ -15,7 +16,9 @@ export type FilterReason =
   | "unsupported_characters"
   | "instruction"
   /** Nothing named above, but not a plain greeting or acknowledgement either. */
-  | "not_plain_text";
+  | "not_plain_text"
+  /** A summary sentence that is not a plain past or present statement. */
+  | "not_a_fact";
 
 export type FilterResult =
   | { readonly ok: true; readonly reason: null }
@@ -125,6 +128,9 @@ const HINDI: readonly string[] = [
 const HINDI_PHRASE = `(?:~ji )?${any(...HINDI)}(?: ~ji)?`;
 const PHRASE = new RegExp(`^${any(...ENGLISH, HINDI_PHRASE)}(?: ${any("and", "aur", "और")} ${any(...ENGLISH, HINDI_PHRASE)})?$`, "u");
 
+/** On their own these can be read as "it is fine" or "yes". */
+const COULD_MEAN_FINE = /^(?:~ji|~good|~fine ~am|ok|okay|alright|great)(?: ~ji)?$/u;
+
 function isPlainCourtesy(text: string): boolean {
   const clauses = normaliseText(text)
     .replace(/(\p{L}\p{M}*)-(?=\p{L})/gu, "$1 ")
@@ -132,13 +138,10 @@ function isPlainCourtesy(text: string): boolean {
     .split(/[.!?,;\u0964\n]+|\s[-\u2013\u2014]\s/u)
     .map((clause) => clause.trim().split(/\s+/u).filter(Boolean))
     .filter((words) => words.length > 0);
+  const meaning = (words: readonly string[]): string => words.map((word) => HINDI_WORDS.get(word) ?? word).join(" ");
   return (
-    clauses.length > 0 &&
-    clauses.every((words) => {
-      const plain = words.join(" ");
-      const meanings = words.map((word) => HINDI_WORDS.get(word) ?? word).join(" ");
-      return PHRASE.test(plain) || PHRASE.test(meanings);
-    })
+    clauses.every((words) => PHRASE.test(words.join(" ")) || PHRASE.test(meaning(words))) &&
+    clauses.some((words) => !COULD_MEAN_FINE.test(meaning(words)))
   );
 }
 
@@ -184,8 +187,18 @@ export function filterLlmText(text: string, lang: FilterLang): FilterResult {
   return plain ? ACCEPT : reject("not_plain_text");
 }
 
-/** For LLM case and technician summaries: facts pass; instructions and claims do not. */
+/**
+ * For LLM case and technician summaries. The scans catch known instructions
+ * and claims; then every sentence must also have the shape of a plain past or
+ * present statement. Many harmless sentences fail: use the stored template.
+ *
+ * KNOWN LIMIT: these are word and shape rules, not understanding. Some
+ * phrasings will still get through.
+ */
 export function filterSummary(text: string): FilterResult {
   const problem = commonProblem(text, MAX_SUMMARY_LENGTH);
-  return problem ? reject(problem) : ACCEPT;
+  if (problem) {
+    return reject(problem);
+  }
+  return isStatementOfFact(text) ? ACCEPT : reject("not_a_fact");
 }

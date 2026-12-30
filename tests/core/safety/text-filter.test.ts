@@ -75,6 +75,13 @@ describe("filterLlmText", () => {
     "Thanks, o p e n the cover",
     "Thаnks, reset it",
     "Yes.",
+    "theek hai",
+    "Theek hai ji.",
+    "ठीक है",
+    "ठीक है।",
+    "accha",
+    "जी, ठीक है।",
+    "Okay",
     "Call 112",
   ])("rejects: %s", (text) => {
     expect(filterLlmText(text, "hinglish").ok).toBe(false);
@@ -91,7 +98,15 @@ describe("filterSummary", () => {
     "Supply voltage was 230 V and charger temperature was 41.5 °C.",
     "Partner answered 3 checks. The battery did not charge in slot 5.",
     "The partner moved the battery to slot 4. It did not charge there.",
-    "The partner was asked to look at the slot light. Answer: red.",
+    "At 09:15 the supply dropped to 180 V.",
+    "The battery failed to charge in slots 2 and 4.",
+    "No error code was shown.",
+    "Likely cause: charger unit failed (62%).",
+    "The partner cleared the vents and slot 2 began charging.",
+    "Supply has been absent since 09:15 and neighbours have no power.",
+    "Readings: 230 V, 0.1 A, 41 C.",
+    "पार्टनर ने बताया कि पड़ोस में बिजली है।",
+    "Partner ne slot ki light laal batayi.",
     "Check 1: slot light, answer red. Check 2: neighbours have power.",
     "Smoke was reported at slot 2 on 2026-12-31. A technician was assigned.",
     "स्लॉट 3 में बैटरी चार्ज नहीं हो रही थी। लाइट लाल थी।",
@@ -102,6 +117,12 @@ describe("filterSummary", () => {
   });
 
   it.each([
+    ["Power is back, no issue remains.", "closing_claim"],
+    ["Slot 3 is ready.", "closing_claim"],
+    ["Station chal raha hai.", "closing_claim"],
+    ["Smoke has cleared.", "safety_claim"],
+    ["Bijli wapas aa gayi hai.", "closing_claim"],
+    ["कोई समस्या नहीं है।", "closing_claim"],
     ["Slot 3 has a red light. Replace the charger module.", "instruction"],
     ["The technician should replace the module.", "instruction"],
     ["Slot 3 has failed, then restart the station.", "instruction"],
@@ -122,5 +143,41 @@ describe("filterSummary", () => {
     ["Slot 3 has a red light. ".repeat(100), "too_long"],
   ] as const)("rejects %j as %s", (text, reason) => {
     expect(filterSummary(text)).toEqual({ ok: false, reason });
+  });
+
+  it.each([
+    // to the partner, the technician, the user or nobody in particular
+    "The partner can unplug the charger.",
+    "The technician is asked to replace the module.",
+    "The partner was asked to unplug the charger.",
+    "Technician replace the module that failed.",
+    "It is best to unplug the charger.",
+    "It is time to swap the module.",
+    "Consider unplugging the charger.",
+    "Unplugging the charger is a good idea.",
+    "Power down the station immediately.",
+    "Shut down slot 3.",
+    "Jumper the fuse to restore power",
+    "Yank the cable out",
+    "It was noted that the partner reboot the slot.",
+    "The partner is expected at the breaker.",
+    "The partner has to jiggle it.",
+    "Slot 3 failed, then yank the cable.",
+    "Slot 3 failed. Jiggle the connector.",
+    "Action: jiggle the connector.",
+    "The next step is a restart.",
+    "A restart would help.",
+    "Someone could wiggle the plug.",
+    "Display the code that was shown.",
+    "Partner ko slot off karna padta hai.",
+    "Breaker ko upar karna",
+    "Partner cable kheench lo.",
+    "Technician module badal sakta hai.",
+    "Partner slot off karega.",
+    "टेक्नीशियन को मॉड्यूल बदलना है।",
+    "पार्टनर तार खींचे।",
+    "पार्टनर स्लॉट बंद कर सकता है।",
+  ])("rejects advice, requests and commands: %s", (text) => {
+    expect(filterSummary(text).ok).toBe(false);
   });
 });

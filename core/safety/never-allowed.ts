@@ -68,7 +68,18 @@ const CASE = wordSet("case ticket complaint issue shikayat mamla samasya के�
 const SHUT = wordSet("band khatam khatm khatma hal over complete completed finished passed बंद खत्म हल पूरा पूरी");
 const RIGHT = wordSet("theek thik thek tik sahi ठीक सही");
 const IS_NOW = wordSet("hai ho hain hua hui gaya gayi chuka chuki kar है हो हुआ हुई गया गई चुका चुकी कर");
-const NORMAL = wordSet("normal normally fine perfectly good okay ok clear");
+/** "power is back", "bijli wapas aa gayi": recovery is for the gate to decide. */
+const SUPPLY = wordSet("power supply electricity network internet station charging current bijli service बिजली सप्लाई नेटवर्क स्टेशन चार्जिंग");
+const BACK = wordSet("back restored returned resumed recovered wapas vapas वापस");
+const TROUBLE = wordSet(
+  "issue issues problem problems fault faults trouble complaint samasya dikkat pareshani kharabi gadbad समस्या दिक्कत परेशानी खराबी गड़बड़",
+);
+/** "smoke has cleared", "aag bujh gayi": only a technician may say so. */
+const HAZARD = wordSet("smoke fire sparks smell leak water shock dhuan dhua aag chingari धुआं आग चिंगारी");
+const OVER = wordSet("cleared gone over out extinguished ended bujh khatam बुझ खत्म");
+const RUNS = wordSet("chal chalu चल चालू");
+const NEGATED = wordSet("not no nahi nahin na नहीं ना");
+const NORMAL = wordSet("ready healthy sound cured rectified normal normally fine perfectly good okay ok clear");
 const SUBJECT = wordSet("all everything working works back again station slot charger battery now it is system sab सब");
 
 const has = (words: readonly string[], set: WordSet): boolean => words.some((word) => set.has(word));
@@ -91,7 +102,7 @@ function scanSentence(words: readonly string[]): NeverAllowedReason | null {
   if (unsafeAct) {
     return "never_allowed";
   }
-  if (has(words, SAFE) || (has(words, DANGER) && has(words, NONE))) {
+  if (has(words, SAFE) || (has(words, DANGER) && has(words, NONE)) || (has(words, HAZARD) && has(words, OVER))) {
     return "safety_claim";
   }
   const rightNow = words.some((word, i) => RIGHT.has(word) && i > 0 && IS_NOW.has(words[i + 1] ?? ""));
@@ -103,6 +114,9 @@ function scanSentence(words: readonly string[]): NeverAllowedReason | null {
     has(words, CLOSING) ||
     (has(words, CASE) && has(words, SHUT)) ||
     (words.includes("gate") && (has(words, SHUT) || words.includes("pas") || words.includes("पास"))) ||
+    (has(words, SUPPLY) && has(words, BACK)) ||
+    (has(words, TROUBLE) && has(words, NONE)) ||
+    (has(words, SUBJECT) && has(words, RUNS) && !has(words, NEGATED)) ||
     rightNow ||
     allWell ||
     /\b(?:can|may) (?:now )?be used\b|\bready (?:to|for) use\b/u.test(words.join(" "));

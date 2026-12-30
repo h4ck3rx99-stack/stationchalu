@@ -3,7 +3,7 @@ import { canonicalWord, canonicalWords, readings, wordSet } from "./normalise";
 /** Finds text that tells the reader to do something, in English, Hinglish or Hindi. */
 
 const COMMANDS = wordSet(
-  "open check reset restart reboot remove replace touch move put place reseat unplug plug switch turn press pull push",
+  "power shut consider refrain cycle yank jumper raise lower open check reset restart reboot remove replace touch move put place reseat unplug plug switch turn press pull push",
   "call dial contact use try clean pour cut connect disconnect keep make ensure wait send go do dont bypass tighten inspect",
   "bring carry take follow close mark ignore stop start tell ask give get set hold lift shake hit tap swap insert look see",
   "read write type click visit help let stay leave clear wipe blow cool charge confirm verify test never always share reply",
@@ -45,7 +45,7 @@ const STEMS: ReadonlySet<string> = new Set(
 );
 /** "kar do", "laga lo", "खोल दें": a stem followed by one of these is a command. */
 const HELPERS = wordSet("do lo den dein lein len dena lena dijiye lijiye maro lijie dijie दो लो दें लें देना लेना");
-const MUST = wordSet("hai hoga padega he है होगा पड़ेगा");
+const MUST = wordSet("hai hoga padega padegi padta padti pada chahiye he है होगा पड़ेगा पड़ेगी पड़ता पड़ती चाहिए");
 
 function isCommandSentence(words: readonly string[]): boolean {
   if (words.some((word) => ADVICE.has(word))) {
