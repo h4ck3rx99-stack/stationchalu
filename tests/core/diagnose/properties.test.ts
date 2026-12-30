@@ -37,15 +37,16 @@ function randomInput(next: () => number): DiagnosisInput {
     history: [reading(NOW - 20_000), reading(NOW - 10_000)],
     affectedSlots: some<SlotNumber>(SLOT_NUMBERS),
     answers: some([...CHECK_IDS, ...CHECK_IDS]).map((id) =>
-      answer(id, pick(["not_sure", "unheard_of", ...Object.keys(LIKELIHOODS[id])]), { observedAtSimTime: Math.floor(next() * 5) }),
+      answer(id, pick(["not_sure", "unheard_of", ...Object.keys(LIKELIHOODS[id])]), { observedAtSimTime: NOW - Math.floor(next() * 5), askedAtSimTime: pick([undefined, NOW - 25_000, NOW - 15_000]) }),
     ),
     failedFixes: some([...CAUSE_IDS, ...CAUSE_IDS]),
   };
 }
 
-it("keeps every ranking valid on 2,000 random inputs", () => {
-  const next = random(20261231);
-  for (let run = 0; run < 2000; run += 1) {
+// 2,000 inputs in 8 parts, each with its own seed, so a busy machine does not hit the time limit.
+it.each([1, 2, 3, 4, 5, 6, 7, 8])("keeps every ranking valid on 250 random inputs, part %s", (part) => {
+  const next = random(20261231 + part);
+  for (let run = 0; run < 250; run += 1) {
     const input = randomInput(next);
     const ranking = rank(input);
     for (const result of [ranking, penalise(ranking, CAUSE_IDS[run % CAUSE_IDS.length])]) {

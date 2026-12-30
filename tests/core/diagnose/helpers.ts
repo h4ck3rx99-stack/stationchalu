@@ -86,3 +86,23 @@ export function p(ranking: readonly RankedCause[], causeId: CauseId): number {
   if (found === undefined) throw new Error(`${causeId} missing from ranking`);
   return found.probability;
 }
+
+// ---- A battery swap seen in the readings: asked, then moved 20 s later ----
+export const ASKED = NOW - 70_000;
+export const MOVED = NOW - 50_000;
+export const SPARE = { id: "spare", soc: 45, inTest: false };
+export const DEAD: Partial<SlotReading> = { current: 0, status: "fault", errorCode: "E1" };
+export type Slots = Partial<Record<SlotNumber, Partial<SlotReading>>>;
+
+/** Readings every 5 s from 90 s ago to now, with slot contents that change at MOVED. */
+export function timeline(before: Slots, after: (sinceMove: number) => Slots, extra: Partial<StationReading> = {}): StationReading[] {
+  return Array.from({ length: 19 }, (_, i) => {
+    const at = NOW - 90_000 + i * 5_000;
+    const slots = at < MOVED ? before : after(at - MOVED);
+    return station(slots, { readAt: at, lastSeen: at, ...extra }, { lastSeen: at });
+  });
+}
+
+export const rising = (since: number) => 45 + Math.floor(since / 12_000) / 10;
+export const spareCharges = timeline({ 3: DEAD }, (t) => ({ 3: { battery: SPARE, soc: rising(t) } }));
+export const spareFails = timeline({ 3: DEAD }, () => ({ 3: { ...DEAD, battery: SPARE } }));
