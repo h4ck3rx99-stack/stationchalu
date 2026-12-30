@@ -99,7 +99,7 @@ Each check stores: Hindi and English text, a simple picture, expected answers, s
 Opening a charger or battery. Touching wiring. Resetting a breaker. Bypassing a fuse or lock. Using water. Handling a hot, swollen, leaking or wet battery.
 
 ### Hazard path
-Trigger on smoke, burning smell, sparks, swelling, leaking, water, battery temperature over the limit, or charger temperature over its own critical limit (set well above the C5 overheating range), from **either** the report or the readings.
+Trigger on fire, electric shock, smoke, burning smell, sparks, swelling, leaking, water, battery temperature over the limit, or charger temperature over its own critical limit (set well above the C5 overheating range), from **either** the report or the readings.
 Then: stop all checks at once, tell the partner to move people away and not touch anything, show emergency number 112, block the station, send an urgent technician, and reroute drivers. A hazard case also needs technician sign-off before the gate can run.
 
 Hazard words are matched by code, in Hindi, Hinglish and English, before any LLM call.
@@ -215,11 +215,12 @@ One task = one branch = one reviewed merge. Do not start a task before its depen
 | Role | Runs on | Does | Must not |
 |---|---|---|---|
 | Lead | Claude Code | Plans, writes briefs, checks reports, merges | Write feature code |
-| Builder | Claude subagent (Opus for hard tasks, Sonnet for lighter ones) | One task at a time | Review its own work |
+| Builder (one or more) | Claude Code pane (Opus for hard tasks, Sonnet for lighter ones) | One task at a time each | Review its own work |
 | Reviewer | Antigravity CLI (a different model family) | Reviews every PR against this spec | Edit the code it reviews |
-| Evaluator | Claude subagent, separate from the builder; the held-out scenarios are written and run only by the OpenCode pane | T10, attack set, tries to break each merge | Share held-out scenarios with the builder |
+| Evaluator | Claude Code pane, separate from the builders; the held-out scenarios are written and run only by the OpenCode pane | T10, attack set, tries to break each merge | Share held-out scenarios with the builder |
 
-- The builder and evaluator started as OpenCode herdr panes. Free limits kept stopping them, so on 31 Dec 2026 Aayush moved both to Claude subagents. The reviewer stays a herdr pane on Gemini, so a different model family checks every PR.
+- Workers run in herdr panes, as many as there are independent tasks. The builder and evaluator started on OpenCode; free limits kept stopping them, so on 31 Dec 2026 Aayush moved them to Claude. (T1 and the T2 attack set were finished by Claude subagents during the switch.) The reviewer stays on Gemini, so a different model family checks every PR.
+- Claude workers only commit. The lead pushes their branches and opens the PRs.
 - Claude's local settings deny access to the held-out folder.
 - Each worker uses its own git worktree and touches only the files its brief names.
 - Only the lead changes `core/types.ts` after T0.

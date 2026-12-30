@@ -1,0 +1,32 @@
+{
+ "permissions": {
+  "allow": [
+   "Bash(npm *)",
+   "Bash(npx *)",
+   "Bash(node *)",
+   "Bash(git *)",
+   "Bash(gh pr *)",
+   "Edit(//c/hacksmart/stationchalu/.team/runs/**)"
+  ],
+  "deny": [
+   "Bash(*heldout*)",
+   "Bash(*git push*)",
+   "Bash(*gh pr create*)",
+   "Read(//c/hacksmart/heldout/**)",
+   "Edit(//c/hacksmart/heldout/**)",
+   "Bash(*git push*main*)",
+   "Bash(*git push*--force*)",
+   "Bash(*git push* -f*)",
+   "Bash(*--no-verify*)",
+   "Bash(*gh pr merge*)",
+   "Bash(*gh api*)",
+   "Bash(*gh repo*)",
+   "Bash(*gh auth*)",
+   "Bash(*git config*)",
+   "Bash(*git reset --hard*)",
+   "Bash(*vercel*)",
+   "Edit(//c/hacksmart/stationchalu/core/**)",
+   "Agent"
+  ]
+ }
+}
