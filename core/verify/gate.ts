@@ -35,6 +35,11 @@ export const SOC_ROUNDING_PERCENT = 0.1;
 export const MIN_READING_DENSITY = 0.8;
 /** How far a gap may be from a whole number of steps, as a share of one step. */
 export const SCHEDULE_TOLERANCE = 0.1;
+/**
+ * How often a station is read. When closing, the newest reading may be no older
+ * than this. A source that reads at another pace needs this changed with it.
+ */
+export const READ_INTERVAL_SIM_MS = 5_000;
 /** A fix gets this long to settle, for example for a hot charger to cool, before it can fail. */
 export const SETTLE_SIM_MS = GATE_HOLD_SIM_MS;
 /** If the gate has not passed by now, the fix has failed. This ends cases that keep flapping. */
@@ -166,7 +171,7 @@ function checkSlot(slot: SlotReading, id: SlotCondition): Finding {
       return {
         ...base,
         status: amps > THRESHOLDS.minChargingCurrentA ? "pass" : "fail",
-        message: `${name}: charging current is ${round1(amps)} A; needs more than ${THRESHOLDS.minChargingCurrentA} A.`,
+        message: `${name}: ${round1(amps) === 0 ? "no current, 0" : `current is ${round1(amps)}`} A; needs more than ${THRESHOLDS.minChargingCurrentA} A.`,
       };
     }
     case "temperatures_normal": {
@@ -328,6 +333,46 @@ function failingNow(sample: Sample, slots: readonly SlotNumber[], floor: SimTime
   });
 }
 
+/** The order in which reasons are shown: what the partner can see first. */
+const SHOW_ORDER: readonly GateConditionId[] = [
+  "charging_current_above_threshold",
+  "supply_voltage_in_range",
+  "no_active_error_code",
+  "temperatures_normal",
+  "soc_rising",
+  "readings_fresh",
+];
+
+interface Found {
+  readonly id: GateConditionId;
+  readonly slot: SlotNumber | null;
+  readonly finding: Finding;
+}
+
+/**
+ * What the newest still-fresh reading shows to be wrong, for the seconds before
+ * the first reading of this check arrives. Only failures: it can explain a
+ * refusal, but it is never part of the watched time and so never helps to pass.
+ */
+function failuresBefore(readings: readonly StationReading[], slots: readonly SlotNumber[], now: SimTime): Found[] {
+  const newest = readings.at(-1);
+  if (newest === undefined) return [];
+  const sample = toSample(newest, slots);
+  if (sample.seenAt === null || now - sample.seenAt > THRESHOLDS.staleAfterMs || !isFresh(sample, -Infinity)) return [];
+  const found: Found[] = [
+    { id: "supply_voltage_in_range", slot: null, finding: checkSupply(newest) },
+    ...slots.flatMap((slot): Found[] => [
+      ...SLOT_CONDITIONS.map((id) => ({ id, slot, finding: checkSlot(newest.slots[slot], id) })),
+      { id: "soc_rising", slot, finding: checkSocRising([sample], slot, false) },
+    ]),
+  ];
+  return found
+    .filter(({ finding }) => finding.status === "fail")
+    .map(({ id, slot, finding }) => ({
+      id, slot, finding: { ...finding, message: `${finding.message} Read just before this check began.` },
+    }));
+}
+
 const RANK: Readonly<Record<GateConditionStatus, number>> = { fail: 2, unknown: 1, pass: 0 };
 
 /** For a passing condition, the reading closest to failing. */
@@ -351,6 +396,16 @@ function overWindow(id: GateConditionId, findings: readonly Finding[], complete:
   if (bad !== undefined) return bad;
   const good = closest(id, findings);
   return complete ? good : { ...good, status: "unknown", message: `${good.message} Good so far.` };
+}
+
+/** Failures before unknowns, then by what matters most to the partner, then by slot. */
+function inShowOrder(found: readonly Found[]): Found[] {
+  return [...found].sort(
+    (a, b) =>
+      RANK[b.finding.status] - RANK[a.finding.status] ||
+      SHOW_ORDER.indexOf(a.id) - SHOW_ORDER.indexOf(b.id) ||
+      (a.slot ?? 0) - (b.slot ?? 0),
+  );
 }
 
 export function evaluateGate(input: GateInput): GateReport {
@@ -393,7 +448,7 @@ export function evaluateGate(input: GateInput): GateReport {
     if (watched.some((sample) => !isFresh(sample, floor))) {
       return finding("unknown", "Some readings are missing or too old.");
     }
-    if (now - lastTime > THRESHOLDS.gateMaxGapMs) {
+    if (now - lastTime > READ_INTERVAL_SIM_MS) {
       return finding("unknown", `The last reading is ${seconds(now - lastTime)} s old.`);
     }
     const problem = scheduleProblem(times);
@@ -408,7 +463,7 @@ export function evaluateGate(input: GateInput): GateReport {
   })();
   const complete = freshness.status === "pass";
 
-  const found: { id: GateConditionId; slot: SlotNumber | null; finding: Finding }[] = [
+  const found: Found[] = [
     { id: "readings_fresh", slot: null, finding: freshness },
   ];
   if (watched.length > 0) {
@@ -425,6 +480,8 @@ export function evaluateGate(input: GateInput): GateReport {
       found.push({ id: "soc_rising", slot, finding: checkSocRising(watched, slot, complete) });
     }
   }
+
+  if (times.length === 0) found.push(...failuresBefore(readings, slots, now));
 
   const condition = (id: GateConditionId): GateConditionResult => {
     const mine = found.filter((item) => item.id === id).map((item) => item.finding);
@@ -465,7 +522,7 @@ export function evaluateGate(input: GateInput): GateReport {
     windowEndSimTime: lastTime,
     slots,
     outcome,
-    failures: found.flatMap(({ id, slot, finding }): GateFailure[] =>
+    failures: inShowOrder(found).flatMap(({ id, slot, finding }): GateFailure[] =>
       finding.status === "pass"
         ? []
         : [{ conditionId: id, slot, status: finding.status, measured: finding.measured,

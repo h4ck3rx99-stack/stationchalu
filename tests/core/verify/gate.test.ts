@@ -52,10 +52,10 @@ describe("evaluateGate", () => {
   });
 
   it("readings_fresh fails alone when the last reading is too old", () => {
-    const report = run(good, { now: END + 15_001 });
+    const report = run(good, { now: END + 5_001 });
     expect(report.passed).toBe(false);
     expect(report.conditions.readings_fresh.status).toBe("unknown");
-    expect(run(good, { now: END + 15_000 }).passed).toBe(true);
+    expect(run(good, { now: END + 5_000 }).passed).toBe(true);
   });
 
   const unknowns: [string, Partial<SlotReading>][] = [
@@ -181,7 +181,7 @@ describe("when a fix has failed", () => {
   it("shows the failing value at once, but waits 3 minutes before giving up", () => {
     const early = run(dead, { now: 10_000 });
     expect(early).toMatchObject({ passed: false, outcome: "waiting" });
-    expect(early.failures.map((f) => f.message)).toContain("Slot 3: charging current is 0 A; needs more than 0.5 A.");
+    expect(early.failures.map((f) => f.message)).toContain("Slot 3: no current, 0 A; needs more than 0.5 A.");
     expect(run(dead, { now: END }).outcome).toBe("failed");
   });
 

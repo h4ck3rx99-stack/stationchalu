@@ -7,7 +7,7 @@ import {
   type SimTime,
   type SlotNumber,
 } from "../types";
-import { MIN_SOC_RISE_PERCENT } from "./gate";
+import { MIN_SOC_RISE_PERCENT, READ_INTERVAL_SIM_MS } from "./gate";
 
 /** What the rest of the event log says must be true of the evidence. */
 export interface EvidenceContext {
@@ -65,7 +65,7 @@ function problem(event: CaseClosedEvent, context: EvidenceContext): string | nul
     return "the hold time does not match the window";
   }
   if (start < context.notBefore) return "the window starts before the last change";
-  if (end > event.simTime || event.simTime - end > THRESHOLDS.gateMaxGapMs) {
+  if (end > event.simTime || event.simTime - end > READ_INTERVAL_SIM_MS) {
     return "the window does not end at the time of closing";
   }
 
