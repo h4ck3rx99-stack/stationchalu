@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SlotNumber, SlotReading, StationReading } from "../../../core/types";
 import { extractFeatures } from "../../../core/diagnose";
+import { RECENT_WINDOW_MS, supersededChecks } from "../../../core/diagnose/features";
 import { NOW, NO_VALUES, STALE_STATION, station } from "./helpers";
 
 function values(
@@ -42,6 +43,20 @@ describe("extractFeatures", () => {
     expect(values(edge)).toHaveProperty("link", "ok");
   });
 
+  it("calls the link down when every value is missing, even if it was just seen", () => {
+    const nothing = { supplyVoltage: null, supplyPresent: null, networkUp: null };
+    const reading = station({}, nothing, NO_VALUES);
+    expect(values(reading)).toEqual({ link: "down" });
+    expect(values(reading, [1, 2, 3, 4])).toEqual({ link: "down" });
+    // The router check must stay worth asking.
+    const seen = extractFeatures({ reading, affectedSlots: [3] }).map((f) => f.observation);
+    expect(supersededChecks(seen).has("check_router_light")).toBe(false);
+    // Any one fresh value means readings are arriving; an old one does not.
+    expect(values(station({ 5: { current: 12 } }, nothing, NO_VALUES))).toHaveProperty("link", "ok");
+    const old = station({ 5: { current: 12, lastSeen: NOW - 30_001 } }, nothing, NO_VALUES);
+    expect(values(old)).toEqual({ link: "down" });
+  });
+
   it("treats null and non-finite numbers as unknown, never as zero", () => {
     const bad = station({ 3: { ...NO_VALUES } }, { supplyVoltage: null, supplyPresent: null });
     expect(values(bad)).toEqual({ link: "ok", spread: "one" });
@@ -64,6 +79,18 @@ describe("extractFeatures", () => {
   it("notices supply that was out of range earlier in the window", () => {
     const past = station({}, { readAt: NOW - 20_000, lastSeen: NOW - 20_000, supplyVoltage: 180 });
     expect(values(station(), [3], [past])).toHaveProperty("supply", "out_of_range");
+  });
+
+  it("forgets a supply dip and current changes older than the recent window", () => {
+    const dip = (age: number) =>
+      station({}, { readAt: NOW - age, lastSeen: NOW - age, supplyVoltage: 180 }, { lastSeen: NOW - age });
+    expect(values(station(), [3], [dip(RECENT_WINDOW_MS)])).toHaveProperty("supply", "out_of_range");
+    expect(values(station(), [3], [dip(RECENT_WINDOW_MS + 1)])).toHaveProperty("supply", "in_range");
+
+    const flapping = currents([12, 0, 12, 0]);
+    const later = NOW + RECENT_WINDOW_MS;
+    const now = station({ 3: { current: 0 } }, { readAt: later, lastSeen: later }, { lastSeen: later });
+    expect(values(now, [3], flapping)).toHaveProperty("current", "none");
   });
 
   it("does not count the effects of a lost supply as separate facts", () => {

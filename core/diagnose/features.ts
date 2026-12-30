@@ -40,6 +40,12 @@ export const BATTERY_ZERO_BELOW_V = 5;
 export const BATTERY_VERY_LOW_BELOW_V = 40;
 /** Our assumption: this many slots or more points to a shared cause. */
 export const MANY_SLOTS = 4;
+/**
+ * Our assumption: only the last 3 simulated minutes of history count. The gate
+ * accepts a supply that has been good for that long, so an older dip should
+ * not count against it here either.
+ */
+export const RECENT_WINDOW_MS = 180_000;
 /** On-off changes needed before we call the current intermittent. */
 export const INTERMITTENT_CHANGES = 2;
 
@@ -53,7 +59,10 @@ export interface Feature {
 
 export interface FeatureInput {
   readonly reading: StationReading | null;
-  /** Recent readings, any order. Used for unstable supply and on-off current. */
+  /**
+   * Past readings, any order. Used for unstable supply and on-off current.
+   * Readings older than RECENT_WINDOW_MS are ignored.
+   */
   readonly history?: readonly StationReading[];
   readonly affectedSlots: readonly SlotNumber[];
 }
@@ -69,6 +78,16 @@ function known(value: number | null): number | null {
 function freshSlot(reading: StationReading, slot: SlotNumber): SlotReading | null {
   const slotReading = reading.slots[slot];
   return isFresh(slotReading.lastSeen, reading.readAt) ? slotReading : null;
+}
+
+/** False when every measured value is missing. A battery's id is a record, not a measurement. */
+function hasValues(source: StationReading | SlotReading): boolean {
+  const measured =
+    "slots" in source
+      ? [source.supplyVoltage, source.supplyPresent, source.networkUp]
+      : [source.voltage, source.current, source.soc, source.batteryTemp, source.chargerTemp,
+          source.status, source.errorCode];
+  return measured.some((value) => value !== null && !Number.isNaN(value));
 }
 
 /** A full battery draws no current, and an empty slot has nothing to charge. */
@@ -102,10 +121,13 @@ function supplyState(reading: StationReading): SupplyState | null {
     : "in_range";
 }
 
-/** History up to and including the current reading, oldest first, one per time. */
+/** Recent history up to and including the current reading, oldest first, one per time. */
 function timeline(reading: StationReading, history: readonly StationReading[]): StationReading[] {
   const byTime = new Map<SimTime, StationReading>();
-  for (const past of history) if (past.readAt < reading.readAt) byTime.set(past.readAt, past);
+  const oldest = reading.readAt - RECENT_WINDOW_MS;
+  for (const past of history) {
+    if (past.readAt >= oldest && past.readAt < reading.readAt) byTime.set(past.readAt, past);
+  }
   byTime.set(reading.readAt, reading);
   return [...byTime.values()].sort((a, b) => a.readAt - b.readAt);
 }
@@ -157,17 +179,25 @@ export function extractFeatures(input: FeatureInput): Feature[] {
   };
 
   // link
-  const seenTimes = [reading.lastSeen, ...SLOT_NUMBERS.map((slot) => reading.slots[slot].lastSeen)]
-    .filter((seen) => seen !== null);
-  const latestSeen = seenTimes.length > 0 ? Math.max(...seenTimes) : null;
-  const anyFresh = isFresh(latestSeen, reading.readAt);
-  if (anyFresh && reading.networkUp !== false) {
+  const sources = [reading, ...SLOT_NUMBERS.map((slot) => reading.slots[slot])];
+  const latest = (from: readonly (StationReading | SlotReading)[]): SimTime | null => {
+    const times = from.map((source) => source.lastSeen).filter((seen) => seen !== null);
+    return times.length > 0 ? Math.max(...times) : null;
+  };
+  const latestSeen = latest(sources.filter(hasValues));
+  const arriving = isFresh(latestSeen, reading.readAt);
+  if (arriving && reading.networkUp !== false) {
     add("link", ["ok"], "lastSeen", latestSeen, null, null, "Readings are arriving.");
   } else if (reading.networkUp === false) {
     add("link", ["down"], "networkUp", false, null, null, "The network link is down.");
+  } else if (isFresh(latest(sources), reading.readAt)) {
+    // Seen moments ago, but every value is missing: the first seconds of an
+    // outage. Reported through networkUp, since lastSeen alone looks healthy.
+    add("link", ["down"], "networkUp", null, null, null, "The station has stopped sending values.");
   } else {
     add("link", ["down"], "lastSeen", latestSeen, null, null, "No fresh readings from the station.");
   }
+  if (!arriving) return features;
 
   // supply
   const supply = supplyState(reading);
