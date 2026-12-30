@@ -61,17 +61,18 @@ export interface FeatureInput {
   readonly reading: StationReading | null;
   /**
    * Past readings, any order. Used for unstable supply and on-off current.
-   * Readings older than RECENT_WINDOW_MS are ignored.
+   * Readings older than RECENT_WINDOW_MS are ignored here, but pass everything
+   * since the first swap check was asked: `rank` compares swap answers with it.
    */
   readonly history?: readonly StationReading[];
   readonly affectedSlots: readonly SlotNumber[];
 }
 
-function isFresh(lastSeen: SimTime | null, readAt: SimTime): boolean {
+export function isFresh(lastSeen: SimTime | null, readAt: SimTime): boolean {
   return lastSeen !== null && readAt - lastSeen <= THRESHOLDS.staleAfterMs;
 }
 
-function known(value: number | null): number | null {
+export function known(value: number | null): number | null {
   return value !== null && Number.isFinite(value) ? value : null;
 }
 
@@ -110,7 +111,7 @@ function slotLooksAffected(slot: SlotReading): boolean | null {
 
 type SupplyState = "absent" | "out_of_range" | "in_range" | "present";
 
-function supplyState(reading: StationReading): SupplyState | null {
+export function supplyState(reading: StationReading): SupplyState | null {
   if (!isFresh(reading.lastSeen, reading.readAt)) return null;
   const volts = known(reading.supplyVoltage);
   if (reading.supplyPresent === false) return "absent";
