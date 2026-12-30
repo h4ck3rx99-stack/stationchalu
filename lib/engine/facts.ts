@@ -1,5 +1,7 @@
-import type { CauseId, SlotNumber } from "../../core/types";
+import { buildWorld } from "../../core/sim/world";
+import { SLOT_NUMBERS, type CauseId, type SlotNumber } from "../../core/types";
 import { isActive, jobs, type Job } from "./jobs";
+import { HOME_STATION_ID } from "./scenario";
 import type { World } from "./world";
 
 export interface FaultInPlace {
@@ -10,25 +12,19 @@ export interface FaultInPlace {
 }
 
 /**
- * Faults that were injected and not yet repaired. This is the simulator's own
- * truth, for its panel only: diagnosis and the gate never see it.
+ * Faults that act on the station now: injected, and neither repaired nor cured
+ * by the partner's own step. A battery fault is listed where its battery is,
+ * and not at all once that battery is out of the station. This is the
+ * simulator's own truth, for its panel only: diagnosis and the gate never see it.
  */
 export function faultsInPlace(world: World): readonly FaultInPlace[] {
   return world.once("faults", () => {
-    let faults: FaultInPlace[] = [];
-    for (const event of world.events) {
-      if (event.type === "fault_injected") {
-        const { faultId, causeId, slot, simTime } = event;
-        faults.push({ faultId, causeId, slot, since: simTime });
-      } else if (event.type === "fault_repaired") {
-        faults = faults.filter((fault) => fault.faultId !== event.faultId);
-      } else if (event.type === "connector_reseated") {
-        faults = faults.filter((fault) => fault.causeId !== "C6" || fault.slot !== event.slot);
-      } else if (event.type === "vents_cleared") {
-        faults = faults.filter((fault) => fault.causeId !== "C5" || fault.slot !== event.slot);
-      }
-    }
-    return faults;
+    const { faults, slots } = buildWorld(world.coreEvents, HOME_STATION_ID, world.now);
+    return faults.flatMap(({ faultId, causeId, slot, batteryId, injectedAt, cleared }): FaultInPlace[] => {
+      if (cleared) return [];
+      const at = batteryId === null ? slot : (SLOT_NUMBERS.find((each) => slots[each] === batteryId) ?? null);
+      return batteryId !== null && at === null ? [] : [{ faultId, causeId, slot: at, since: injectedAt }];
+    });
   });
 }
 
