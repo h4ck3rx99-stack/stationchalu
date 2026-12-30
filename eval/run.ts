@@ -9,9 +9,11 @@ import {
   nextCheck,
   rank,
   shouldStop,
+  swapFollowUp,
   type AnswerObservation,
   type AskedCheck,
   type DiagnosedCause,
+  type SwapFollowUp,
 } from "../core/diagnose";
 import { CAUSE_DISPATCH } from "../core/dispatch/causes";
 import { choose } from "../core/dispatch/choose";
@@ -31,6 +33,7 @@ import {
 import {
   CHECK_IDS,
   SLOT_NUMBERS,
+  SOC_FULL_PERCENT,
   type CheckDefinition,
   type CheckId,
   type SimTime,
@@ -74,8 +77,12 @@ export interface CaseOutcome {
   checksDuringHazard: number;
   /** Times the gate sent the case back to diagnosis although nothing was broken. */
   falseFailures: number;
-  /** Checks diagnosis wanted to repeat that the case state machine refused. */
-  refusedRepeats: number;
+  /** Check requests that the case state machine refused. Expected to stay 0. */
+  refusedChecks: number;
+  /** Swap checks asked a second time, as diagnosis wanted. */
+  repeatedChecks: number;
+  /** Times the gate could not tell, for lack of readings. */
+  cannotVerify: number;
   drivers: number;
   served: number;
   unserved: number;
@@ -245,7 +252,9 @@ function ranking(run: Run, diagnosis: Diagnosis): DiagnosedCause[] {
 }
 
 /** The physical part of a check, the answer, and putting batteries back. */
-function performCheck(run: Run, diagnosis: Diagnosis, checkId: CheckId, result: CaseOutcome): void {
+function performCheck(
+  run: Run, diagnosis: Diagnosis, checkId: CheckId, followUp: SwapFollowUp | null, result: CaseOutcome,
+): void {
   const bad = run.focusSlot();
   const good = run.goodSlot(bad);
   const askedAt = run.now;
@@ -266,6 +275,12 @@ function performCheck(run: Run, diagnosis: Diagnosis, checkId: CheckId, result: 
   } else if (checkId === "put_good_battery_in_bad_slot") {
     const original = run.batteryIn(bad);
     run.placeSpare(bad);
+    // The first spare was full, so the partner is now asked for one that is not.
+    for (let tries = 0; followUp === "ask_again_not_full" && tries < 3; tries += 1) {
+      run.wait(READ_MS);
+      if ((run.latest.slots[bad].battery?.soc ?? 0) < SOC_FULL_PERCENT) break;
+      run.placeSpare(bad);
+    }
     undo = () => {
       run.remove(bad);
       if (original !== null) run.place(bad, original);
@@ -309,14 +324,16 @@ function diagnose(run: Run, diagnosis: Diagnosis, result: CaseOutcome, fixedOrde
     const next = fixedOrder ? (checks[0] ?? null) : nextCheck(current, checks, history);
     const listStop = fixedOrder && (stop.reason === "top_cause_confident" || stop.reason === "case_limit" || stop.reason === "round_limit");
     if (next === null || (fixedOrder ? listStop : stop.stop) || run.view.state !== "DIAGNOSING") return current;
-    const asked = run.do({ type: "request_check", checkId: next.id });
+    const followUp = fixedOrder ? null : swapFollowUp(diagnosis.asked, next.id);
+    const asked = run.do({ type: "request_check", checkId: next.id, repeat: followUp !== null });
     if (!asked.ok) {
-      // A limit or a repeat the state machine does not allow: go on without it.
+      // Not expected. Counted and shown in the report, so that it cannot go unnoticed.
       refused.add(next.id);
-      if (diagnosis.asked.some((a) => a.checkId === next.id && a.round === round)) result.refusedRepeats += 1;
+      result.refusedChecks += 1;
       continue;
     }
-    performCheck(run, diagnosis, next.id, result);
+    if (followUp !== null) result.repeatedChecks += 1;
+    performCheck(run, diagnosis, next.id, followUp, result);
   }
 }
 
@@ -349,9 +366,10 @@ function verify(run: Run, outcome: CaseOutcome): void {
       return;
     }
     const since = run.view.verifyingSince ?? run.now;
-    const result = run.do({ type: "run_gate", history: run.history.filter((r) => r.readAt >= since - 30_000) });
+    const result = run.do({ type: "run_gate", history: run.history.filter((r) => r.readAt >= since) });
     if (!result.ok || result.gate === null) continue;
     if (result.gate.outcome === "failed" && !run.world.truth(run.now).broken) outcome.falseFailures += 1;
+    if (result.gate.outcome === "cannot_verify") outcome.cannotVerify += 1;
     for (const action of result.gate.actions) {
       if (action.action === "retire_bad_battery") {
         const slot = action.slot ?? run.focusSlot();
@@ -523,7 +541,7 @@ export function runScenario(source: ScenarioSource, seed: number): CaseOutcome {
     top: null, topProbability: 0, top3: [], firstRoundChecks: 0, totalChecks: 0,
     fixedTop: null, fixedTop3: [], fixedChecks: 0, needsTechnician: scenario.needsTechnician, visits: 0,
     closed: false, closedWhileBroken: false, repairedNeverClosed: false, tapClosed: false,
-    tapClosedWhileBroken: false, checksDuringHazard: 0, falseFailures: 0, refusedRepeats: 0, drivers: 0, served: 0, unserved: 0,
+    tapClosedWhileBroken: false, checksDuringHazard: 0, falseFailures: 0, refusedChecks: 0, repeatedChecks: 0, cannotVerify: 0, drivers: 0, served: 0, unserved: 0,
     strandedOurs: 0, strandedNearest: 0, ourKm: [], nearestKm: [], extraKm: [], error: null,
   };
   try {
@@ -572,23 +590,42 @@ export interface Attack {
 
 const percent = (x: number): string => `${(100 * x).toFixed(1)}%`;
 
-/** Count with its Wilson 95% interval. */
-export function proportion(k: number, n: number): string {
-  if (n === 0) return "no cases";
+interface Estimate {
+  readonly text: string;
+  readonly value: number;
+  readonly low: number;
+  readonly high: number;
+}
+
+/** A share with its Wilson 95% interval. */
+function share(k: number, n: number): Estimate {
+  if (n === 0) return { text: "no cases", value: NaN, low: NaN, high: NaN };
   const z = 1.96;
   const p = k / n;
   const centre = (p + (z * z) / (2 * n)) / (1 + (z * z) / n);
   const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / (1 + (z * z) / n);
-  return `${k}/${n} = ${percent(p)} (${percent(Math.max(0, centre - half))} to ${percent(Math.min(1, centre + half))})`;
+  const low = Math.max(0, centre - half);
+  const high = Math.min(1, centre + half);
+  return { text: `${k}/${n} = ${percent(p)} (${percent(low)} to ${percent(high)})`, value: p, low, high };
 }
 
-/** Mean with a normal-approximation 95% interval. */
-export function mean(values: readonly number[]): string {
-  if (values.length === 0) return "no cases";
+/** A mean with a normal-approximation 95% interval. */
+function average(values: readonly number[]): Estimate {
+  if (values.length === 0) return { text: "no cases", value: NaN, low: NaN, high: NaN };
   const m = values.reduce((a, b) => a + b, 0) / values.length;
   const variance = values.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, values.length - 1);
   const half = 1.96 * Math.sqrt(variance / values.length);
-  return `${m.toFixed(2)} (${(m - half).toFixed(2)} to ${(m + half).toFixed(2)}), n=${values.length}`;
+  return { text: `${m.toFixed(2)} (${(m - half).toFixed(2)} to ${(m + half).toFixed(2)}), n=${values.length}`, value: m, low: m - half, high: m + half };
+}
+
+export const proportion = (k: number, n: number): string => share(k, n).text;
+export const mean = (values: readonly number[]): string => average(values).text;
+
+/** Plain words. Overlapping intervals count as a tie, whichever number is larger. */
+export function verdict(ours: Estimate, theirs: Estimate, better: "higher" | "lower"): string {
+  if (Number.isNaN(ours.value) || Number.isNaN(theirs.value)) return "no cases";
+  if (ours.low <= theirs.high && theirs.low <= ours.high) return "the same within the intervals";
+  return ours.value > theirs.value === (better === "higher") ? "better" : "worse";
 }
 
 const count = <T>(items: readonly T[], test: (item: T) => boolean): number => items.filter(test).length;
@@ -600,25 +637,45 @@ function measures(all: readonly CaseOutcome[]): string[] {
   const right = (top: string | null, r: CaseOutcome) => top !== null && r.causes.includes(top);
   const sum = (pick: (r: CaseOutcome) => number) => rows.reduce((a, r) => a + pick(r), 0);
   const drivers = sum((r) => r.drivers);
+  const easy = rows.filter((r) => !r.needsTechnician);
+  const closed = count(rows, (r) => r.closed);
+  const tapped = count(rows, (r) => r.tapClosed);
+
+  const against = (name: string, ours: Estimate, label: string, theirs: Estimate, better: "higher" | "lower") =>
+    `| ${name} | ${ours.text} | ${label}: ${theirs.text} | ${verdict(ours, theirs, better)} |`;
+  const alone = (name: string, ours: Estimate, note = "-") => `| ${name} | ${ours.text} | ${note} | no baseline |`;
+  const zero: Estimate = { text: "0 by definition", value: 0, low: 0, high: 0 };
+
   return [
-    "| Measure | StationChalu | Baseline |",
-    "|---|---|---|",
-    `| Correct top cause | ${proportion(count(diagnosed, (r) => right(r.top, r)), n)} | checklist: ${proportion(count(diagnosed, (r) => right(r.fixedTop, r)), n)} |`,
-    `| Correct in top 3 | ${proportion(count(diagnosed, (r) => r.top3.some((c) => r.causes.includes(c))), n)} | checklist: ${proportion(count(diagnosed, (r) => r.fixedTop3.some((c) => r.causes.includes(c))), n)} |`,
-    `| Checks in the first round (mean) | ${mean(diagnosed.map((r) => r.firstRoundChecks))} | checklist: ${mean(diagnosed.map((r) => r.fixedChecks))} |`,
-    `| Unnecessary technician visits (cases that did not need one) | ${proportion(count(rows.filter((r) => !r.needsTechnician), (r) => r.visits > 0), count(rows, (r) => !r.needsTechnician))} | always send: ${proportion(count(rows, (r) => !r.needsTechnician), count(rows, (r) => !r.needsTechnician))} |`,
-    `| Closed while still broken (all cases) | ${proportion(count(rows, (r) => r.closedWhileBroken), rows.length)} | trust the tap: ${proportion(count(rows, (r) => r.tapClosedWhileBroken), rows.length)} |`,
-    `| Closed while still broken (of closings) | ${proportion(count(rows, (r) => r.closedWhileBroken), count(rows, (r) => r.closed))} | trust the tap: ${proportion(count(rows, (r) => r.tapClosedWhileBroken), count(rows, (r) => r.tapClosed))} |`,
-    `| Repaired but never closed | ${proportion(count(rows, (r) => r.repairedNeverClosed), rows.length)} | - |`,
-    `| Cases where the gate called a fix failed although nothing was broken | ${proportion(count(rows, (r) => r.falseFailures > 0), rows.length)} | - |`,
-    `| Checks in the whole case (mean) | ${mean(rows.map((r) => r.totalChecks))} | - |`,
-    `| Not closed by the end | ${proportion(count(rows, (r) => !r.closed), rows.length)} | - |`,
-    `| Cases with a check asked while a hazard was really there | ${proportion(count(rows, (r) => r.checksDuringHazard > 0), rows.length)} | - |`,
-    `| Drivers sent somewhere that could not serve them | ${proportion(sum((r) => r.strandedOurs), drivers)} | nearest station: ${proportion(sum((r) => r.strandedNearest), drivers)} |`,
-    `| Drivers told nobody can serve them (raised to operations) | ${proportion(sum((r) => r.unserved), drivers)} | never says so |`,
-    `| Drivers served | ${proportion(sum((r) => r.served), drivers)} | nearest station: ${proportion(drivers - sum((r) => r.strandedNearest), drivers)} |`,
-    `| Km driven by served drivers (mean) | ${mean(rows.flatMap((r) => r.ourKm))} | nearest station: ${mean(rows.flatMap((r) => r.nearestKm))} |`,
-    `| Extra km over the nearest station, served drivers (mean) | ${mean(rows.flatMap((r) => r.extraKm))} | 0 by definition |`,
+    "| Measure | StationChalu | Baseline | StationChalu is |",
+    "|---|---|---|---|",
+    against("Correct top cause", share(count(diagnosed, (r) => right(r.top, r)), n),
+      "checklist", share(count(diagnosed, (r) => right(r.fixedTop, r)), n), "higher"),
+    against("Correct in top 3", share(count(diagnosed, (r) => r.top3.some((c) => r.causes.includes(c))), n),
+      "checklist", share(count(diagnosed, (r) => r.fixedTop3.some((c) => r.causes.includes(c))), n), "higher"),
+    against("Checks in the first round (mean)", average(diagnosed.map((r) => r.firstRoundChecks)),
+      "checklist", average(diagnosed.map((r) => r.fixedChecks)), "lower"),
+    against("Unnecessary technician visits (cases that did not need one)", share(count(easy, (r) => r.visits > 0), easy.length),
+      "always send", share(easy.length, easy.length), "lower"),
+    against("Closed while still broken (all cases)", share(count(rows, (r) => r.closedWhileBroken), rows.length),
+      "trust the tap", share(count(rows, (r) => r.tapClosedWhileBroken), rows.length), "lower"),
+    against("Closed while still broken (of closings)", share(count(rows, (r) => r.closedWhileBroken), closed),
+      "trust the tap", share(count(rows, (r) => r.tapClosedWhileBroken), tapped), "lower"),
+    alone("Repaired but never closed", share(count(rows, (r) => r.repairedNeverClosed), rows.length)),
+    alone("Cases where the gate called a fix failed although nothing was broken", share(count(rows, (r) => r.falseFailures > 0), rows.length)),
+    alone("Cases where the gate said it could not verify", share(count(rows, (r) => r.cannotVerify > 0), rows.length)),
+    alone("Checks in the whole case (mean)", average(rows.map((r) => r.totalChecks))),
+    alone("Not closed by the end", share(count(rows, (r) => !r.closed), rows.length)),
+    alone("Cases with a check asked while a hazard was really there", share(count(rows, (r) => r.checksDuringHazard > 0), rows.length)),
+    against("Drivers sent somewhere that could not serve them", share(sum((r) => r.strandedOurs), drivers),
+      "nearest station", share(sum((r) => r.strandedNearest), drivers), "lower"),
+    alone("Drivers told nobody can serve them (raised to operations)", share(sum((r) => r.unserved), drivers), "never says so"),
+    against("Drivers served", share(sum((r) => r.served), drivers),
+      "nearest station", share(drivers - sum((r) => r.strandedNearest), drivers), "higher"),
+    against("Km driven by served drivers (mean)", average(rows.flatMap((r) => r.ourKm)),
+      "nearest station", average(rows.flatMap((r) => r.nearestKm)), "lower"),
+    against("Extra km over the nearest station, served drivers (mean)", average(rows.flatMap((r) => r.extraKm)),
+      "nearest", zero, "lower"),
   ];
 }
 
@@ -655,6 +712,8 @@ function severity(r: CaseOutcome): [number, string] {
 export interface ReportInput {
   readonly source: ScenarioSource;
   readonly sourceSha256: string;
+  /** Git tree of core/diagnose at the commit that ran, with a note if edited since. */
+  readonly diagnoseTree: string;
   readonly seeds: number;
   readonly attacks: readonly Attack[];
 }
@@ -663,7 +722,9 @@ export function runAll(source: ScenarioSource, seeds: number): CaseOutcome[] {
   return Array.from({ length: seeds }, (_, i) => runScenario(source, i + 1));
 }
 
-export function report({ source, sourceSha256, seeds, attacks }: ReportInput, outcomes = runAll(source, seeds)): string {
+export function report(input: ReportInput, outcomes = runAll(input.source, input.seeds)): string {
+  const { source, sourceSha256, diagnoseTree, seeds, attacks } = input;
+  const heldOut = source.kind === "held-out";
   const worst = outcomes
     .map((r) => ({ r, why: severity(r) }))
     .filter((x) => x.why[0] > 0)
@@ -671,21 +732,24 @@ export function report({ source, sourceSha256, seeds, attacks }: ReportInput, ou
     .slice(0, 10);
   const errors = count(outcomes, (r) => r.error !== null);
   const lines = [
-    "# StationChalu evaluation report",
+    heldOut ? "# StationChalu held-out evaluation report" : "# StationChalu development report",
     "",
-    source.kind === "held-out"
-      ? "**Held-out run.**"
-      : "**Development run. The scenarios are our own development source, so these numbers prove nothing about unseen cases.**",
+    heldOut
+      ? "**Held-out run: these scenarios were kept apart from the people and agents who built the system.** How they were kept apart, and the limits of that, are in [HELDOUT.md](HELDOUT.md). Development results are in [REPORT-dev.md](REPORT-dev.md)."
+      : "**Development run. The scenarios are our own development source, so these numbers prove nothing about unseen cases.** Held-out results belong in `REPORT.md`; how the held-out set is kept apart is in [HELDOUT.md](HELDOUT.md).",
     "",
     `- Source: ${source.name}`,
     `- Source SHA-256: \`${sourceSha256}\``,
+    `- Diagnosis code (git tree of core/diagnose): \`${diagnoseTree}\``,
     `- Scenarios: ${seeds} (seeds 1 to ${seeds})${seeds < 300 ? " - fewer than the 300 the spec asks for" : ""}`,
     `- Harness errors (left out of every rate): ${errors}`,
-    `- Cases where diagnosis asked to repeat a check and the case state machine refused (the harness then skipped it): ${count(outcomes, (r) => r.refusedRepeats > 0)}`,
+    `- Cases where a swap check was asked a second time: ${count(outcomes, (r) => r.repeatedChecks > 0)}`,
+    `- Cases where the case state machine refused a check request: ${count(outcomes, (r) => r.refusedChecks > 0)}`,
     `- Cases that took the hazard path (left out of the diagnosis rows): ${count(outcomes, (r) => r.hazardPath && r.top === null)}`,
     "",
     "All data is simulated. Fault probabilities, timings and thresholds are our own assumptions. No real Battery Smart data, partners or results.",
     "Intervals are 95%: Wilson for proportions, normal approximation for means.",
+    "\"Better\" or \"worse\" means the two intervals do not overlap; otherwise it says they are the same within the intervals.",
     "",
     "## All scenarios",
     "",
@@ -708,6 +772,7 @@ export function report({ source, sourceSha256, seeds, attacks }: ReportInput, ou
     `- Our assumptions: a technician needs travel time plus ${SITE_MINUTES} minutes; at most ${MAX_VISITS} visits; waiting for power ends after ${POWER_WAIT_MS / 3_600_000} hours; the gate is watched for ${GATE_LIMIT_MS / 60_000} minutes at a time.`,
     "- Checklist baseline: the same ranking and the same stop rule, but checks are asked in their listed order.",
     "- Trust the tap: closes the first time the partner would tap \"fixed\" after a fix attempt.",
+    "- Trust the tap is judged on the same run as StationChalu, at the taps that follow its fix attempts, so it moves when StationChalu's choices change.",
     "- Rerouting is planned once, when the case opens.",
     "- When the gate asks for a battery that is not full, the harness puts in a spare at once.",
     "",
@@ -717,7 +782,9 @@ export function report({ source, sourceSha256, seeds, attacks }: ReportInput, ou
     "- The simulated partner answers on time and follows every instruction.",
     "- Rerouting is judged on the same data it is given (range, stock, closed stations), so it tests that limits are kept, not that the data is right.",
     "- A fault that appears in the last seconds before closing cannot be seen by the gate.",
-    "- The held-out set, when used, is kept apart by a soft barrier on one PC, not by proof.",
+    heldOut
+      ? "- The held-out set was kept apart by a soft barrier on one PC, not by proof."
+      : "- The held-out set, when used, is kept apart by a soft barrier on one PC, not by proof.",
     "",
     `To reproduce: \`npm run eval -- --source <file> --seeds ${seeds}\``,
     "",
