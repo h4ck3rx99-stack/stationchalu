@@ -33,20 +33,19 @@ export interface HazardItem extends BilingualText {
 }
 
 /**
- * The approved list, in screen and speech order. Every trigger is covered
- * except `charger_temperature`: no item names the charger, so classifyReport
- * never lets a report about a hot charger reach this question.
+ * The approved list, in screen and speech order. Every trigger is covered by
+ * an item, so "No" never clears a hazard the question did not name.
  */
 export const HAZARD_ITEMS: readonly HazardItem[] = [
   { id: "fire_or_smoke", icon: "hazards/fire_or_smoke", hi: "आग या धुआँ", en: "fire or smoke", triggers: ["fire", "smoke"] },
   { id: "burning_smell", icon: "hazards/burning_smell", hi: "जलने की गंध", en: "burning smell", triggers: ["burning_smell"] },
   { id: "sparks", icon: "hazards/sparks", hi: "चिंगारी", en: "sparks", triggers: ["sparks"] },
   {
-    id: "swollen_or_hot_battery",
-    icon: "hazards/swollen_or_hot_battery",
-    hi: "फूली हुई या बहुत गर्म बैटरी",
-    en: "swollen or very hot battery",
-    triggers: ["swelling", "battery_temperature"],
+    id: "swollen_or_hot",
+    icon: "hazards/swollen_or_hot",
+    hi: "फूली हुई बैटरी, या बहुत गर्म बैटरी या चार्जर",
+    en: "Swollen battery, or very hot battery or charger",
+    triggers: ["swelling", "battery_temperature", "charger_temperature"],
   },
   { id: "leaking_battery", icon: "hazards/leaking_battery", hi: "बैटरी से लीक", en: "leaking battery", triggers: ["leaking"] },
   {

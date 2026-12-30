@@ -31,7 +31,11 @@ describe("stored templates", () => {
       ["fire or smoke", "आग या धुआँ", ["fire", "smoke"]],
       ["burning smell", "जलने की गंध", ["burning_smell"]],
       ["sparks", "चिंगारी", ["sparks"]],
-      ["swollen or very hot battery", "फूली हुई या बहुत गर्म बैटरी", ["swelling", "battery_temperature"]],
+      [
+        "Swollen battery, or very hot battery or charger",
+        "फूली हुई बैटरी, या बहुत गर्म बैटरी या चार्जर",
+        ["swelling", "battery_temperature", "charger_temperature"],
+      ],
       ["leaking battery", "बैटरी से लीक", ["leaking"]],
       ["water on or near the equipment", "उपकरण पर या उसके पास पानी", ["water"]],
       ["electric shock", "बिजली का झटका", ["electric_shock"]],
@@ -42,11 +46,9 @@ describe("stored templates", () => {
     }
   });
 
-  it("covers every trigger except charger_temperature", () => {
-    // No approved item names the charger. report.test.ts proves that a report
-    // about a hot charger is always clear, so it never reaches this question.
+  it("covers every trigger", () => {
     const covered = new Set(HAZARD_ITEMS.flatMap(({ triggers }) => triggers));
-    expect(HAZARD_TRIGGERS.filter((trigger) => !covered.has(trigger))).toEqual(["charger_temperature"]);
+    expect(HAZARD_TRIGGERS.filter((trigger) => !covered.has(trigger))).toEqual([]);
   });
 
   it("treats a tapped item, yes, not sure and no reply as hazards", () => {
@@ -63,11 +65,11 @@ describe("stored templates", () => {
   it("reads out the question, every item, then the three choices", () => {
     expect(hazardQuestionSpeech("en")).toBe(
       "Has any of this happened, now or since the problem started? fire or smoke, burning smell, sparks, " +
-        "swollen or very hot battery, leaking battery, water on or near the equipment, electric shock. Yes, Not sure, No.",
+        "Swollen battery, or very hot battery or charger, leaking battery, water on or near the equipment, electric shock. Yes, Not sure, No.",
     );
     expect(hazardQuestionSpeech("hi")).toBe(
       "क्या अभी, या समस्या शुरू होने के बाद से, इनमें से कुछ हुआ है? आग या धुआँ, जलने की गंध, चिंगारी, " +
-        "फूली हुई या बहुत गर्म बैटरी, बैटरी से लीक, उपकरण पर या उसके पास पानी, बिजली का झटका। हां, पक्का नहीं पता, नहीं।",
+        "फूली हुई बैटरी, या बहुत गर्म बैटरी या चार्जर, बैटरी से लीक, उपकरण पर या उसके पास पानी, बिजली का झटका। हां, पक्का नहीं पता, नहीं।",
     );
   });
 

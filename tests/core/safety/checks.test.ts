@@ -78,6 +78,15 @@ describe("allowedChecks", () => {
     expect(reasons({ slot })).toEqual(same(HANDLING, "battery_unfit_to_handle"));
   });
 
+  it.each([
+    ["just below", THRESHOLDS.chargerCriticalTempC - 0.1, same(HANDLING, "battery_unfit_to_handle")],
+    ["at", THRESHOLDS.chargerCriticalTempC, same(CHECK_IDS, "hazard_active")],
+    ["above", THRESHOLDS.chargerCriticalTempC + 0.1, same(CHECK_IDS, "hazard_active")],
+    ["at the C5 level", THRESHOLDS.chargerOverheatTempC, same(HANDLING, "battery_unfit_to_handle")],
+  ])("keeps clear_vents for a warm charger until the critical limit: %s", (_name, chargerTemp, expected) => {
+    expect(reasons({ slot: { ...cool, chargerTemp } })).toEqual(expected);
+  });
+
   it("allows handling exactly at the normal maximum", () => {
     const { batteryNormalMaxTempC: batteryTemp, chargerNormalMaxTempC: chargerTemp } = THRESHOLDS;
     expect(reasons({ slot: { batteryTemp, chargerTemp } })).toEqual({});

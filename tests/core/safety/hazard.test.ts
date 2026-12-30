@@ -10,6 +10,7 @@ describe("hazardFromReading", () => {
     [batteryHazardTempC - 0.1, 30, "normal", []],
     [30, chargerCriticalTempC, "hazard", ["charger_temperature"]],
     [30, chargerCriticalTempC - 0.1, "normal", []],
+    [30, chargerCriticalTempC + 0.1, "hazard", ["charger_temperature"]],
     [30, chargerOverheatTempC, "normal", []],
     [90, 90, "hazard", ["battery_temperature", "charger_temperature"]],
     [null, 30, "unknown", []],
