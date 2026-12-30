@@ -13,4 +13,6 @@
 | C10 | Station offline only | Stale readings, lights normal |
 | C0 | Something else | Always above zero |
 
+In the simulator, C7, C8 and C9 follow the battery; C4, C5, C6 and C0 stay with the slot. C1 and C2 look the same from the readings, so only the neighbours check separates them. Codes name the symptom: C4 and C7 both show `E20`.
+
 Stale means unknown. These are our assumptions, not Battery Smart data. See [[Architecture]].
