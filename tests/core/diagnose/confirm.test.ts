@@ -47,9 +47,18 @@ describe("confirmSwapAnswer", () => {
     expect(confirm(spareFails, { askedAt: MOVED + 5_000 }).outcome).toBe("unconfirmed");
   });
 
-  it("is unconfirmed for a full battery, a lost supply, or current that comes and goes", () => {
-    const full = timeline({ 3: DEAD }, () => ({ 3: { current: 0, soc: 100, status: "full", battery: SPARE } }));
-    expect(confirm(full).outcome).toBe("unconfirmed");
+  it("says so when the battery is full, whatever the answer, and never calls it a conflict", () => {
+    for (const full of [{ soc: 100 }, { status: "full" }, { soc: null, battery: { ...SPARE, soc: 100 } }] as const) {
+      const history = timeline({ 3: DEAD }, () => ({ 3: { current: 0, battery: SPARE, ...full } }));
+      for (const answer of ["charges", "does_not_charge"]) {
+        expect(confirm(history, { answer }).outcome).toBe("battery_full");
+        // One look is enough, even too soon to judge the current.
+        expect(confirm(history, { answer, now: MOVED + 5_000 }).outcome).toBe("battery_full");
+      }
+    }
+  });
+
+  it("is unconfirmed for a lost supply, or current that comes and goes", () => {
     const cut = spareFails.map((r) => (r.readAt > MOVED ? { ...r, supplyPresent: false, supplyVoltage: 0 } : r));
     expect(confirm(cut).outcome).toBe("unconfirmed");
     const flicker = timeline({ 3: DEAD }, (t) => ({ 3: { battery: SPARE, current: t % 10_000 === 0 ? 12 : 0 } }));

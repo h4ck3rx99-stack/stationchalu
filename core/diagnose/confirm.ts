@@ -27,7 +27,11 @@ export const MIN_SWAP_READINGS = 3;
 /** Twice the 0.1% resolution, so rounding alone cannot look like charging. */
 export const SOC_MOVED_PERCENT = 0.2;
 
-export type SwapOutcome = "confirmed" | "conflict" | "unconfirmed";
+/**
+ * battery_full is a kind of "not confirmed": a full battery draws no current
+ * even in a good slot, so the answer says nothing and is not counted.
+ */
+export type SwapOutcome = "confirmed" | "conflict" | "unconfirmed" | "battery_full";
 
 export interface SwapMeasurement {
   readonly slot: SlotNumber;
@@ -95,7 +99,7 @@ export function batteryAt(
 }
 
 const isFull = ({ slot }: Sample): boolean =>
-  slot.status === "full" || (known(slot.soc) ?? 0) >= SOC_FULL_PERCENT;
+  slot.status === "full" || (known(slot.soc) ?? known(slot.battery?.soc ?? null) ?? 0) >= SOC_FULL_PERCENT;
 
 const round = (value: number): number => Math.round(value * 10) / 10;
 
@@ -150,10 +154,13 @@ export function confirmSwapAnswer(input: ConfirmSwapInput): SwapConfirmation {
     readings: used.length,
   };
 
+  // Checked first: one look is enough to know that a battery is full.
+  if (stay.some(isFull)) {
+    return { outcome: "battery_full", measured, reason: `The battery in slot ${watched} is full.` };
+  }
   if (used.length < MIN_SWAP_READINGS) {
     return unconfirmed(`Too few readings of slot ${watched} since the battery went in.`, measured);
   }
-  if (used.some(isFull)) return unconfirmed("The battery is full, so it would not charge anyway.", measured);
   if (used.some((s) => s.supplyGone)) return unconfirmed("The station lost its supply during the check.", measured);
 
   const rose = socChange !== null && socChange >= SOC_MOVED_PERCENT;

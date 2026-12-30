@@ -114,13 +114,44 @@ describe("wrong swap answers when the batteries really moved", () => {
       }
     }
   });
+});
 
-  it("KNOWN LIMIT: ranking on the live reading after a swap loses the original fault", () => {
-    // The new battery charges, so the slot looks healthy. Callers must pass the
-    // reading from before the first swap, as DiagnosisInput says.
-    const live = (restore: boolean) => runLiveFlow("C7", { symptoms: "live", restore }).ranking[0].causeId;
-    expect(live(false)).not.toBe("C7");
-    expect(live(true)).not.toBe("C7");
-    expect(runLiveFlow("C7", { restore: true }).ranking[0].causeId).toBe("C7");
+describe("ranking on the live reading while batteries move", () => {
+  it.each(LISTED)("%s with truthful answers ends first, batteries put back or not", (causeId) => {
+    for (const seed of SEEDS) {
+      for (const restore of [false, true]) {
+        expect(runLiveFlow(causeId, { seed, restore }).ranking[0].causeId).toBe(causeId);
+      }
+    }
+  });
+
+  it.each(["C4", "C7"] as const)("%s: a power cut after a swap is still seen", (causeId) => {
+    for (const restore of [false, true]) {
+      const area = runLiveFlow(causeId, { restore, powerCut: "C1" }).ranking[0];
+      expect(area.causeId).toBe("C1");
+      expect(area.probability).toBeGreaterThanOrEqual(TOP_CAUSE_THRESHOLD);
+      expect(runLiveFlow(causeId, { restore, powerCut: "C2" }).ranking[0].causeId).toBe("C2");
+    }
+  });
+});
+
+describe("an honest partner with a full battery", () => {
+  const PUT = "put_good_battery_in_bad_slot";
+
+  it.each(["C4", "C7"] as const)("%s never ends confident in a wrong cause", (causeId) => {
+    for (const seed of SEEDS) {
+      for (const restore of [false, true]) {
+        for (const suspectSoc of [undefined, 100]) {
+          const [top] = runLiveFlow(causeId, { seed, restore, suspectSoc, spareSoc: 100 }).ranking;
+          expect(top.causeId === causeId || top.probability < TOP_CAUSE_THRESHOLD).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("C7 with a full spare: asked again once, not counted, and C7 still comes first", () => {
+    const { ranking, asked } = runLiveFlow("C7", { spareSoc: 100 });
+    expect(asked.filter((a) => a.checkId === PUT).map((a) => a.outcome)).toEqual(["battery_full", "battery_full"]);
+    expect(ranking[0].causeId).toBe("C7");
   });
 });

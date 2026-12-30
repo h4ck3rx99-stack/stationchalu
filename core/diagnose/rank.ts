@@ -6,6 +6,7 @@ import {
   type EvidenceItem,
   type Observation,
   type RankedCause,
+  type SimTime,
 } from "../types";
 import { confirmInCase, isSwapCheck, type DiagnosisAnswer, type SwapConfirmation } from "./confirm";
 import { extractFeatures, supersededChecks, type FeatureInput } from "./features";
@@ -31,13 +32,12 @@ export interface DiagnosedCause extends RankedCause {
   readonly evidence: readonly DiagnosisEvidence[];
 }
 
-/**
- * Once a battery has been swapped, pass as `reading` the last one from before
- * the first swap: the live one describes the new battery, not the fault.
- */
-export interface DiagnosisInput extends FeatureInput {
+/** See "How to call diagnosis" in index.ts. */
+export interface DiagnosisInput extends Omit<FeatureInput, "swapsBeganAt"> {
   /** Every check answer in this case, in any order. */
   readonly answers: readonly AnswerObservation[];
+  /** Set while a swap check waits for its answer: when it was asked. */
+  readonly pendingSwapAskedAt?: SimTime;
   /** Causes whose fix has already failed verification, one entry per failure. */
   readonly failedFixes?: readonly CauseId[];
 }
@@ -128,7 +128,12 @@ function latestAnswers(answers: readonly AnswerObservation[]): AnswerObservation
 
 /** Facts in one fixed order, so the order evidence arrives in cannot matter. */
 function collectFacts(input: DiagnosisInput): Fact[] {
-  const features = extractFeatures(input);
+  const swapAsks = input.answers.flatMap((a) => (isSwapCheck(a.checkId) ? (a.askedAtSimTime ?? []) : []));
+  if (input.pendingSwapAskedAt !== undefined) swapAsks.push(input.pendingSwapAskedAt);
+  const features = extractFeatures({
+    ...input,
+    swapsBeganAt: swapAsks.length > 0 ? Math.min(...swapAsks) : undefined,
+  });
   const answers = latestAnswers(input.answers);
   const seen = [...(input.history ?? []), ...(input.reading === null ? [] : [input.reading])];
   const superseded = supersededChecks([...features.map((f) => f.observation), ...answers]);
@@ -154,6 +159,10 @@ function collectFacts(input: DiagnosisInput): Fact[] {
       if (outcome === "conflict") {
         return { ...fact, confirmation, values: null, summary: `Not counted: ${confirmation.reason}` };
       }
+      if (outcome === "battery_full") {
+        const summary = "Partner-reported, not confirmed: the battery is full, so this is not counted.";
+        return { ...fact, confirmation, values: null, summary };
+      }
       const label = outcome === "confirmed" ? "Confirmed by the readings" : "Partner-reported, not confirmed";
       return { ...fact, confirmation, values: [answer], summary: `${label}: ${reason}` };
     }),
@@ -164,7 +173,9 @@ type CountedFact = Pick<Fact, "id" | "confirmation"> & { readonly values: readon
 
 function factLikelihood({ id, values, confirmation }: CountedFact, causeId: CauseId): number {
   const backing = confirmation?.outcome;
-  return likelihood(id, values, causeId, backing === "conflict" ? undefined : backing) ?? 1;
+  // Conflicts and full batteries never get here: they carry no values.
+  const counted = backing === "confirmed" || backing === "unconfirmed" ? backing : undefined;
+  return likelihood(id, values, causeId, counted) ?? 1;
 }
 
 /** P(values | cause) / P(values | any other cause), others weighted by their priors. */

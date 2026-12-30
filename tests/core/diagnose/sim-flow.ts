@@ -119,8 +119,11 @@ export interface LiveOptions {
   readonly moves?: boolean;
   /** Put the batteries back after each swap check. */
   readonly restore?: boolean;
-  /** Which reading supplies the symptoms: the live one, or the last one before any swap. */
-  readonly symptoms?: "live" | "before_swaps";
+  /** Charge of each battery when it is put in a slot. Default: what it really has. */
+  readonly spareSoc?: number;
+  readonly suspectSoc?: number;
+  /** The power goes 10 s after the first swap check is answered. */
+  readonly powerCut?: "C1" | "C2";
 }
 
 export interface LiveResult {
@@ -130,25 +133,25 @@ export interface LiveResult {
 
 /**
  * One round in which the batteries really move and the readings show it. Each
- * check: asked, done 15 s later, answered 75 s after it was asked.
+ * check: asked, done 15 s later, answered 75 s after it was asked. Always ranks
+ * on the live reading, as the app will.
  */
 export function runLiveFlow(causeId: CauseId, options: LiveOptions = {}): LiveResult {
-  const { seed = "seed-a", wrong = [], moves = true, restore = false, symptoms = "before_swaps" } = options;
+  const { seed = "seed-a", wrong = [], moves = true, restore = false, spareSoc, suspectSoc, powerCut } = options;
   const events = drafts(causeId, seed);
   const batteries = initialStation();
   const answers: AnswerObservation[] = [];
   const asked: AskedCheck[] = [];
   const firstAsk = FAULT_AT + 3 * MINUTE;
   let now = firstAsk;
-  let swappedAt: number | null = null;
-  const place = (slot: SlotNumber, battery: typeof batteries.spareBattery, simTime: number): void => {
-    events.push({ type: "battery_placed", stationId: STATION, simTime, slot, battery: { ...battery, soc: null } });
+  let cut = false;
+  const place = (slot: SlotNumber, battery: typeof batteries.spareBattery, simTime: number, soc?: number): void => {
+    events.push({ type: "battery_placed", stationId: STATION, simTime, slot, battery: { ...battery, soc: soc ?? null } });
   };
 
   for (;;) {
-    const at = symptoms === "live" ? now : (swappedAt ?? now);
     const ranking = rank({
-      reading: readStation(log(...events), STATION, at),
+      reading: readStation(log(...events), STATION, now),
       history: readHistory(log(...events), STATION, firstAsk - MINUTE, now),
       affectedSlots: [BAD_SLOT],
       answers,
@@ -161,11 +164,11 @@ export function runLiveFlow(causeId: CauseId, options: LiveOptions = {}): LiveRe
     const doneAt = now + 15 * SECOND;
     now += 75 * SECOND;
     const swap = isSwapCheck(next.id);
-    let truth = truthfulAnswer(causeId, next.id, askedAtSimTime - FAULT_AT, seed);
+    let truth = truthfulAnswer(cut && powerCut !== undefined ? powerCut : causeId, next.id, askedAtSimTime - FAULT_AT, seed);
     if (swap && moves) {
-      swappedAt ??= askedAtSimTime;
       const target = next.id === "move_battery_to_good_slot" ? GOOD_SLOT : BAD_SLOT;
-      place(target, target === GOOD_SLOT ? batteries.slots[BAD_SLOT] : batteries.spareBattery, doneAt);
+      if (target === GOOD_SLOT) place(target, batteries.slots[BAD_SLOT], doneAt, suspectSoc);
+      else place(target, batteries.spareBattery, doneAt, spareSoc);
       const { light } = physicalView(log(...events), STATION, now).slots[target];
       truth = light === "charging" ? "charges" : "does_not_charge";
     }
@@ -180,6 +183,11 @@ export function runLiveFlow(causeId: CauseId, options: LiveOptions = {}): LiveRe
       place(BAD_SLOT, batteries.slots[BAD_SLOT], now + SECOND);
       place(GOOD_SLOT, batteries.slots[GOOD_SLOT], now + SECOND);
       now += 40 * SECOND;
+    }
+    if (swap && powerCut !== undefined && !cut) {
+      cut = true;
+      events.push(inject(powerCut, null, now + 10 * SECOND));
+      now += 20 * SECOND;
     }
   }
 }
