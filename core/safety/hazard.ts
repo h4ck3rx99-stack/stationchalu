@@ -38,7 +38,12 @@ export type HazardAnswer = "yes" | "no" | "not_sure";
 export type HazardInput =
   | { readonly type: "report"; readonly level: ReportLevel }
   | { readonly type: "reading"; readonly level: ReadingHazardLevel }
-  | { readonly type: "answer"; readonly answer: HazardAnswer }
+  | {
+      readonly type: "answer";
+      readonly answer: HazardAnswer;
+      /** What the tapped item covers, for the event log. Never changes the outcome. */
+      readonly triggers?: readonly HazardTrigger[];
+    }
   /** No reply to the hazard question in time. */
   | { readonly type: "timeout" }
   | { readonly type: "technician_sign_off" };
