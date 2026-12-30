@@ -1,8 +1,11 @@
 import { expect, it } from "vitest";
-import { CAUSE_IDS, CHECK_IDS, SLOT_NUMBERS, type CauseId, type SlotNumber } from "../../../core/types";
+import { CAUSE_IDS, CHECK_IDS, SLOT_NUMBERS, THRESHOLDS, type CauseId, type SlotNumber } from "../../../core/types";
 import { caseIds } from "../../../core/case";
 import type { CommandBody } from "../../../core/case/transition";
+import type { GateAction } from "../../../core/verify";
+import { SIM_READ_GRID_MS, readStation } from "../../../core/sim";
 import { buildWorld } from "../../../core/sim/world";
+import { finishEveryCase } from "./finish";
 import { CASE, MINUTE, SECOND, STATION, Session } from "./helpers";
 
 /** Small seeded generator (mulberry32), so a failure can be repeated from its run number. */
@@ -32,9 +35,17 @@ export interface Played {
   /** Cause of the first fault, once per closing. */
   readonly closed: CauseId[];
   readonly twoCases: boolean;
+  readonly reopened: boolean;
+  /** Open cases that had to close in a LIVE check. */
+  readonly finished: number;
+  /** Kinds of action that had to be followed on the way. */
+  readonly actions: readonly GateAction["action"][];
 }
 
-export function play(run: number): Played {
+/** On which steps to check that a repaired station can close all its cases. */
+export type LiveCheck = "one random step" | "every step";
+
+export function play(run: number, live: LiveCheck = "one random step"): Played {
   const next = random(run);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(next() * list.length)];
   const s = new Session(`seed-${run}`);
@@ -63,6 +74,13 @@ export function play(run: number): Played {
    * What each case has been told about, kept separately from the code under
    * test. A report with no slot means the whole station, for good.
    */
+  /** Batteries moved while case 1 was closed. A fault in one is a new problem, not the old one. */
+  const movedWhileClosed = new Set<string>();
+  const place = (slot: SlotNumber, id: string, soc: number | null): void => {
+    if (s.view().state === "CLOSED") movedWhileClosed.add(id);
+    else movedWhileClosed.delete(id);
+    s.place(slot, id, soc);
+  };
   const told = new Map<string, Set<SlotNumber>>();
   const tell = (caseId: string, slots: readonly SlotNumber[]): void => {
     const known = told.get(caseId) ?? new Set<SlotNumber>();
@@ -127,8 +145,8 @@ export function play(run: number): Played {
     const what = pick(["repair", "repair", "repair", "place", "move", "retire", "reseat", "vents", "refill"] as const);
     trace.push(`${what} ${fault.id}`);
     if (what === "repair") s.repair(fault.causeId, fault.slot, fault.id);
-    if (what === "place") s.place(at, pick(BATTERIES), pick([null, 20, 60, 100]));
-    if (what === "move") s.place(pick(SLOT_NUMBERS), pick(BATTERIES), null);
+    if (what === "place") place(at, pick(BATTERIES), pick([null, 20, 60, 100]));
+    if (what === "move") place(pick(SLOT_NUMBERS), pick(BATTERIES), null);
     if (what === "retire") s.retire(pick([at, null]), pick(BATTERIES));
     if (what === "reseat") s.add({ type: "connector_reseated", stationId: STATION, slot: at });
     if (what === "vents") s.add({ type: "vents_cleared", stationId: STATION, slot: at });
@@ -138,9 +156,25 @@ export function play(run: number): Played {
       for (const slot of SLOT_NUMBERS) {
         const id = world.slots[slot];
         const soc = id === null ? null : (world.batteries.get(id)?.soc ?? null);
-        if (id === null || soc === null || soc > 95) s.place(slot, `fresh-${s.events.length}`, 30);
+        if (id === null || soc === null || soc > 95) place(slot, `fresh-${s.events.length}`, 30);
       }
     }
+  };
+
+  /** While the case is closed: batteries go in, out and back, also ones out of service. Then it fails again. */
+  const swapsThenReopen = (): void => {
+    for (let i = 0; i < 3; i += 1) {
+      s.wait(30 * SECOND);
+      const { retiredBatteryIds } = s.view();
+      const id = retiredBatteryIds.length > 0 && next() < 0.5 ? pick(retiredBatteryIds) : pick(BATTERIES);
+      const slot = pick(SLOT_NUMBERS);
+      const what = pick(["place", "place", "remove", "retire"] as const);
+      if (what === "place") place(slot, id, pick([null, 30, 60]));
+      if (what === "remove") s.remove(slot, id);
+      if (what === "retire") s.retire(slot, id);
+      trace.push(`closed: ${what} ${id} ${slot}`);
+    }
+    report([pick([...(told.get(CASE) ?? SLOT_NUMBERS)])]);
   };
 
   /** Checked against the simulator's own truth the moment a case closes. */
@@ -152,10 +186,16 @@ export function play(run: number): Played {
       const wide = fault.slot === null && fault.batteryId === null;
       const now = SLOT_NUMBERS.find((slot) => fault.slot === slot || (fault.batteryId !== null && world.slots[slot] === fault.batteryId));
       // The first case was opened for the first fault, so that one may not hide in another slot either.
-      const owned = caseId === CASE && fault.faultId === first.id && now !== undefined;
+      const owned = caseId === CASE && fault.faultId === first.id && now !== undefined &&
+        !(fault.batteryId !== null && movedWhileClosed.has(fault.batteryId));
       if (wide || owned || (now !== undefined && slots.has(now))) {
         fail(`${caseId} closed with ${fault.causeId} still on slot ${now}`);
       }
+    }
+    const lastRead = Math.floor(s.now / SIM_READ_GRID_MS) * SIM_READ_GRID_MS;
+    for (const slot of Object.values(readStation(s.events, STATION, lastRead).slots)) {
+      if ((slot.batteryTemp ?? 0) >= THRESHOLDS.batteryHazardTempC) fail(`${caseId} closed with a hot battery in ${slot.slot}`);
+      if ((slot.chargerTemp ?? 0) >= THRESHOLDS.chargerCriticalTempC) fail(`${caseId} closed with a hot charger in ${slot.slot}`);
     }
     for (const other of caseIds(s.events)) {
       const { hazardStatus } = s.view(other);
@@ -164,23 +204,33 @@ export function play(run: number): Played {
   };
 
   const closed: CauseId[] = [];
+  let reopened = false;
+  let finished = 0;
+  const actions: GateAction["action"][] = [];
+  const steps = 26;
+  const liveAt = Math.floor(next() * steps);
   const required = new Map<string, readonly SlotNumber[]>();
-  for (let step = 0; step < 26; step += 1) {
+  for (let step = 0; step < steps; step += 1) {
     const ids = caseIds(s.events);
     const caseId = next() < 0.6 ? CASE : pick(ids);
     const roll = next();
-    if (roll < 0.25) {
+    if (s.view().state === "CLOSED" && next() < 0.3) {
+      swapsThenReopen();
+      reopened ||= s.view().state === "REOPENED";
+    } else if (roll < 0.25) {
       s.wait(pick([1, 7, 30, 95, 185, 240]) * SECOND);
     } else if (roll < 0.45) {
       physical();
-    } else if (roll < 0.51) {
+    } else if (roll < 0.54) {
       report(pick([[], [pick(REPORTED_SLOTS)], [pick(REPORTED_SLOTS)], [pick(SLOT_NUMBERS)]]));
-    } else if (roll < 0.53 && faults.length < 2) {
+    } else if (roll < 0.56 && faults.length < 2) {
       breakSomething();
     } else if (s.view(caseId).state === "VERIFYING" && next() < 0.8) {
       s.wait(pick([0, 15, 185, 185]) * SECOND);
-      s.gate(caseId);
+      const result = s.gate(caseId);
       trace.push(`gate ${caseId}`);
+      const closing = result.ok && result.events.some((event) => event.type === "case_closed");
+      if (closing !== (s.view(caseId).state === "CLOSED")) fail(`${caseId}: closeCase and the fold disagree`);
       if (s.view(caseId).state === "CLOSED") {
         closed.push(first.causeId);
         checkClosing(caseId);
@@ -188,7 +238,11 @@ export function play(run: number): Played {
     } else {
       const chosen = command(caseId);
       const result = s.try(chosen, caseId);
-      if (result.ok && chosen.type === "report_hazard" && chosen.slot !== null) tell(caseId, [chosen.slot]);
+      if (result.ok && chosen.type === "report_hazard") tell(caseId, chosen.slot === null ? [] : [chosen.slot]);
+      // The hazard question names no slot, so a hazard that comes from it could be anywhere.
+      if (result.ok && (chosen.type === "answer_hazard_question" || chosen.type === "hazard_timeout") && s.view(caseId).state === "HAZARD") {
+        tell(caseId, []);
+      }
       trace.push(`${caseId} ${chosen.type}${result.ok ? "" : " (refused)"}`);
     }
 
@@ -200,16 +254,32 @@ export function play(run: number): Played {
       for (const slot of told.get(id) ?? []) if (!slots.includes(slot)) fail(`${id} does not verify slot ${slot}`);
       required.set(id, slots);
     }
+    if (live === "every step" || step === liveAt) {
+      const end = finishEveryCase(s, next);
+      if (end.stuck !== null) fail(`LIVE: ${end.stuck}`);
+      finished += end.closed;
+      actions.push(...end.actions);
+    }
   }
-  return { closed, twoCases: caseIds(s.events).length > 1 };
+  return { closed, twoCases: caseIds(s.events).length > 1, reopened, finished, actions };
 }
 
-/** One quarter of the 4,000 histories. Four files, so Vitest runs them side by side. */
+/** Part of the 4,000 histories. Eight files, so Vitest runs them side by side. */
 export function randomHistories(from: number, count: number): void {
-  it(`never closes a case wrongly and never verifies fewer slots: histories ${from} to ${from + count - 1}`, () => {
+  it(`SAFE and LIVE: no wrong closing, and a repaired station can always close: histories ${from} to ${from + count - 1}`, () => {
     const played = Array.from({ length: count }, (_, i) => play(from + i));
     // Without real closures and second cases this test would prove nothing.
     expect(played.flatMap((one) => one.closed).length).toBeGreaterThan(count / 25);
     expect(played.filter((one) => one.twoCases).length).toBeGreaterThan(count / 5);
+    expect(played.filter((one) => one.reopened).length).toBeGreaterThan(count / 50);
+    expect(played.reduce((sum, one) => sum + one.finished, 0)).toBeGreaterThan(count / 2);
+  }, 30_000);
+}
+
+/** Fewer histories, but LIVE is checked after every one of their steps. */
+export function liveAtEveryStep(from: number, count: number): void {
+  it(`LIVE at every step: histories ${from} to ${from + count - 1}`, () => {
+    const played = Array.from({ length: count }, (_, i) => play(from + i, "every step"));
+    expect(played.reduce((sum, one) => sum + one.finished, 0)).toBeGreaterThan(count * 10);
   }, 30_000);
 }
