@@ -4,6 +4,10 @@ import { wordSet } from "./normalise";
  * Words used to match hazards in partner reports, in English, Hinglish and
  * Hindi. Whole words only. All lists are our own assumptions and need safety
  * review before real use.
+ *
+ * KNOWN LIMIT: a word list will always miss some phrasings. A "none" from
+ * classifyReport means "no known hazard word", never "no hazard". Sensor
+ * readings and the partner's own hazard button must not depend on it.
  */
 
 export const SMOKE = wordSet(
@@ -19,8 +23,13 @@ export const SPARK = wordSet(
 );
 
 export const FIRE = wordSet(
-  "fire fires flame flames aag aagh lapat lapte lapten ablaze blaze",
-  "आग लपट लपटें लपटे फायर",
+  "fire fires flaming alight ignite ignited igniting inferno ember embers angar angaar angare angaare shola shole jwala flame flames aag aagh lapat lapte lapten ablaze blaze",
+  "आग लपट लपटें लपटे फायर अंगार अंगारे अंगारा शोला शोले ज्वाला",
+);
+export const SMOULDER = wordSet(
+  "smoulder smoulders smouldering smouldered smolder smolders smoldering smoldered",
+  "sulag sulga sulgi sulge sulagna sulagne sulagta sulagti sulagte dahak dehak dahakta bhadak bhadki",
+  "सुलग सुलगा सुलगी सुलगे सुलगना सुलगने सुलगता सुलगती सुलगते दहक दहकता भड़क भड़की",
 );
 export const BLAST = wordSet(
   "blast blasted explode exploded explodes exploding explosion dhamaka dhamaaka visfot",
@@ -50,9 +59,17 @@ export const LAMP = wordSet(
 
 export const SWELL = wordSet(
   "swell swells swelling swelled swollen swolen swoll swoln swollan bulge bulges bulging bulged",
-  "puffed puffy puffing bloated bloating ballooned ballooning inflated",
+  "phulav phoolav ubhar ubhra ubhri distended फुलाव उभर उभरा उभरी puffed puffy puffing bloated bloating ballooned ballooning inflated",
   "sujan soojan suj sooj suji sooji phoola phooli phoole phula phuli phule fula fuli phulna phoolna phulne",
   "phoolgayi phulgayi सूजन सूज सूजी सूजा फूली फूला फूले फूलना फूलने फुली फुला फुले स्वेल",
+);
+/** Said of a battery these mean swelling; said of anything else, usually nothing. */
+export const BALLOON = wordSet("balloon baloon ballon gubbara gubbare gubara ghubbara gubbaare गुब्बारा गुब्बारे गुबारा गुबारे");
+export const LIKE = wordSet("like jaisa jaisi jaise ban जैसा जैसी जैसे बन");
+export const MISSHAPEN = wordSet("deformed misshapen warped bloat expanded expanding expand thicker fatter mota moti मोटा मोटी");
+export const SHAPE = wordSet("size shape akar aakar आकार साइज शेप");
+export const SHAPE_CHANGES = wordSet(
+  "changed bigger larger grown increased badh badha badhi badal badla bigad bigda bigdi bad बढ़ बढ़ा बदल बदला बिगड़ बिगड़ा",
 );
 /** Also "flower", so these need a verb or a battery beside them. */
 export const FLOWER_OR_SWELL = wordSet("phool phul fool फूल");
@@ -61,12 +78,29 @@ export const SWELL_VERB = wordSet(
   "गया गई गयी गए रहा रही रहे कर के चुका चुकी जाती जाता",
 );
 
+/** Harmless words alone ("liquid soap"), so they need a unit or a flow beside them. */
+export const LIQUID = wordSet("liquid liquids fluid fluids taral drav rasayan लिक्विड तरल द्रव रसायन");
 export const LEAK = wordSet(
   "leak leaks leaking leaked leakage leeking lick lik liking drip drips dripping dripped oozing ooze",
-  "liquid electrolyte acid tezab tezaab tapak tapakna tapakta tapakti tapka tapki risav risaav ris",
-  "लीक लिक लीकेज लिकेज टपक टपकना टपकता टपकती टपका टपकी रिस रिसाव रिसता लिक्विड तेजाब एसिड",
+  "seep seeps seeping seeped oozes oozed trickle trickling trickles dribbling spewing electrolyte acid tezab tezaab tapak tapakna tapakta tapakti tapka tapki risav risaav ris",
+  "लीक लिक लीकेज लिकेज टपक टपकना टपकता टपकती टपका टपकी रिस रिसाव रिसता तेजाब एसिड",
 );
 
+/** Gas escaping from a cell. */
+export const HISS = wordSet(
+  "hiss hisses hissing hissed venting vented fizz fizzing fizzes sizzle sizzling sizzles phuphkar phunkar",
+  "फुफकार फुंकार हिसिंग",
+);
+export const CRACK = wordSet(
+  "crack cracks cracked cracking split ruptured rupture darar darare daraar chatak chatka chatki दरार दरारें चटक चटका चटकी",
+);
+export const CASING = wordSet("casing case cover body shell seal केसिंग कवर बॉडी");
+export const SCREEN = wordSet("screen display glass phone mobile स्क्रीन डिस्प्ले मोबाइल");
+export const CRACKLE = wordSet("crackle crackles crackling crackled charcharahat tadtad chitchit चरचराहट तड़तड़ चिटचिट");
+export const POP = wordSet("pop pops popping popped");
+export const FLASH = wordSet("flash flashes flashed chamak चमक");
+export const SOCKET = wordSet("socket plug connector wire wires cable outlet pin taar सॉकेट प्लग कनेक्टर तार");
+export const COMES_OUT = wordSet("nikal nikla nikli beh bah bahar out coming flowing निकल निकला निकली बह बाहर");
 export const WATER = wordSet("water watr paani pani panee पानी वाटर");
 export const WET = wordSet(
   "wet geela geeli geele gila gili gile bheeg bheega bheegi bhig bhiga bhigi flood flooded flooding waterlogged",
@@ -113,15 +147,19 @@ export const SLIGHTLY = wordSet(
 );
 
 export const SHOCK = wordSet(
-  "shock shocks electrocuted electrocution jhatka jhatke jhatkaa jhataka tingle tingling jhanjhanahat",
-  "झटका झटके शॉक शाक झनझनाहट",
+  "zap zapped zapping zaps jolt jolts jolted electrified jhtka jhtke jatka jatke jhataka jhatak jhunjhuni shok shock shocks electrocuted electrocution jhatka jhatke jhatkaa jhataka tingle tingling jhanjhanahat",
+  "झटका झटके शॉक शाक झुनझुनी झनझनाहट",
 );
 export const SHOCKED = wordSet("shocked");
-export const CURRENT = wordSet("current currant karant karent curent bijli करंट करेंट करन्ट बिजली");
+export const CURRENT = wordSet("currnt currrent kurrent karrent curant current currant karant karent curent bijli करंट करेंट करन्ट बिजली");
 export const STRIKES = wordSet(
   "lag laga lga lgi lgta lagi lagta lagti lagte lagna lagne lage maar mar mara maara marta maarta marti",
   "लग लगा लगी लगता लगती लगते लगना लगने मार मारा मारता मारती",
 );
+/** "current chhod raha hai"; these need "raha" after them. */
+export const DISCHARGES = wordSet("daud chhod chhor दौड़ छोड़");
+export const ONGOING = wordSet("raha rahi rahe rha rhi रहा रही रहे");
+export const BILL = wordSet("bill meter kitna kitni unit बिल मीटर कितना");
 export const TOUCH = wordSet(
   "touch touching touched chhune chune chhune choone chhute chhuo body metal haath hath",
   "छूने छूते छुने बॉडी हाथ टच",
@@ -134,7 +172,7 @@ export const CHARGER = wordSet("charger chargers charjer chargar charjar adapter
 export const CHARGING = wordSet("charging चार्जिंग");
 export const CHARGING_UNIT = wordSet("unit point machine box port यूनिट पॉइंट मशीन");
 export const DEVICE = wordSet(
-  "slot slots station machine connector plug unit box cabinet panel wire wires taar cable socket switch",
+  "casing outlet slot slots station machine connector plug unit box cabinet panel wire wires taar cable socket switch",
   "स्लॉट स्टेशन मशीन कनेक्टर प्लग तार वायर पैनल डिब्बा स्विच",
 );
 

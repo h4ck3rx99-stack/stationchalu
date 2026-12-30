@@ -41,12 +41,12 @@ const HARD_BREAK_WORDS = new Set(
 const SOFT_BREAK_WORDS = new Set(["and", "aur", "or", "ya", "plus", "और", "या"].map(canonicalWord));
 
 const HAZARD_NOUNS: readonly WordSet[] = [
-  lex.SMOKE, lex.SPARK, lex.FIRE, lex.BLAST, lex.SMELL, lex.BURN_EN, lex.SWELL, lex.LEAK, lex.WATER, lex.SHOCK, lex.HOT,
+  lex.SMOKE, lex.SPARK, lex.FIRE, lex.SMOULDER, lex.BLAST, lex.SMELL, lex.BURN_EN, lex.SWELL, lex.LEAK, lex.LIQUID, lex.HISS, lex.CRACKLE, lex.WATER, lex.SHOCK, lex.HOT,
 ];
 const isHazardNoun = (word: string): boolean => HAZARD_NOUNS.some((set) => set.has(word));
 
 /** The first words of "jalne ki smell" / "जलने की गंध" (a burning smell). */
-const BURNING_OF = new Set(["jalne", "ki", "जलने", "की"].map(canonicalWord));
+const BURNING_OF = new Set(["jalne", "sulagne", "ki", "जलने", "सुलगने", "की"].map(canonicalWord));
 
 const isUnitName = (word: string): boolean => lex.BATTERY.has(word) || lex.CHARGER.has(word) || lex.DEVICE.has(word);
 
@@ -154,7 +154,9 @@ function findMentions(words: readonly string[], chargerBefore: boolean): Mention
     }
   };
   const smellAt = words.findIndex((word) => matches(word, lex.SMELL));
-  const burnAt = words.findIndex((word) => matches(word, lex.BURN_EN) || lex.BURN_HI.has(word));
+  const burnAt = words.findIndex(
+    (word) => matches(word, lex.BURN_EN) || lex.BURN_HI.has(word) || matches(word, lex.SMOULDER),
+  );
 
   if (smellAt >= 0) {
     const qualifierAt = burnAt >= 0 ? burnAt : words.findIndex((word) => lex.CHEMICAL.has(word));
@@ -165,7 +167,7 @@ function findMentions(words: readonly string[], chargerBefore: boolean): Mention
     }
   } else if (burnAt >= 0) {
     // "batti jal rahi hai" only says that a light is on.
-    add("fire", burnAt, !has(words, lex.LAMP));
+    add("fire", burnAt, !has(words, lex.LAMP) || lex.SMOULDER.has(words[burnAt]));
   }
 
   words.forEach((word, i) => {
@@ -184,6 +186,14 @@ function findMentions(words: readonly string[], chargerBefore: boolean): Mention
       add("fire", i, hasBattery);
     } else if (matches(word, lex.SWELL)) {
       add("swelling", i, true);
+    } else if (lex.BALLOON.has(word)) {
+      if (hasBattery || near(i, lex.LIKE, 2, 2)) {
+        add("swelling", i, true);
+      }
+    } else if (hasBattery && lex.MISSHAPEN.has(word) && !/^(wala|wali|वाला|वाली)$/u.test(next)) {
+      add("swelling", i, true);
+    } else if (hasBattery && lex.SHAPE.has(word) && has(words, lex.SHAPE_CHANGES)) {
+      add("swelling", i, true);
     } else if (lex.FLOWER_OR_SWELL.has(word)) {
       if (lex.SWELL_VERB.has(next)) {
         add("swelling", i, true);
@@ -193,6 +203,31 @@ function findMentions(words: readonly string[], chargerBefore: boolean): Mention
     } else if (matches(word, lex.LEAK)) {
       if (words[i - 1] !== "data") {
         add("leaking", i, true);
+      }
+    } else if (matches(word, lex.HISS)) {
+      add("leaking", i, true);
+    } else if (lex.CRACK.has(word)) {
+      if (hasBattery || (has(words, lex.CASING) && !has(words, lex.SCREEN))) {
+        add("leaking", i, hasBattery);
+      }
+    } else if (lex.LIQUID.has(word)) {
+      if (hasDevice || has(words, lex.COMES_OUT) || has(words, lex.LEAK)) {
+        add("leaking", i, true);
+      }
+    } else if (lex.CHEMICAL.has(word) && smellAt < 0 && hasDevice && has(words, lex.COMES_OUT)) {
+      add("leaking", i, true);
+    } else if (matches(word, lex.CRACKLE)) {
+      add("sparks", i, hasDevice);
+    } else if (lex.POP.has(word)) {
+      if (next !== "up" && (hasBattery || hasCharger)) {
+        add("sparks", i, true);
+      }
+    } else if (lex.FLASH.has(word)) {
+      // "light flashes red" is only the slot light.
+      if (has(words, lex.SOCKET) && !has(words, lex.LAMP)) {
+        add("sparks", i, true);
+      } else if (next === "of") {
+        add("sparks", i, false);
       }
     } else if (matches(word, lex.WATER)) {
       const elsewhere = has(words, lex.WATER_ELSEWHERE);
@@ -222,11 +257,22 @@ function findMentions(words: readonly string[], chargerBefore: boolean): Mention
       const idiom = /^(se|से|absorber|absorbers)$/u.test(next);
       add("electric_shock", i, !idiom);
     } else if (lex.SHOCKED.has(word)) {
-      add("electric_shock", i, has(words, lex.TOUCH) || /^(got|get|gets|geting|was|were|been)$/u.test(words[i - 1] ?? ""));
+      // "shocked at the delay" is a feeling; "got shocked", "shocked by the charger" is not.
+      const byUnit = next === "by" && hasDevice;
+      const felt = /^(at|to|that|how|about|with|over|by|seeing|hearing)$/u.test(next);
+      if (has(words, lex.TOUCH) || byUnit || /^(got|get|gets|geting)$/u.test(words[i - 1] ?? "")) {
+        // The "was" of "was shocked" is part of the event, not a sign that it is over.
+        add("electric_shock", Math.max(0, i - 1), true, i);
+      } else if (!felt) {
+        add("electric_shock", i, false);
+      }
     } else if (lex.CURRENT.has(word)) {
       // "current lag raha hai" is a shock; "current nahi aa raha" is a power cut.
-      const strikes = words.slice(i + 1, i + 4).findIndex((other) => lex.STRIKES.has(other));
-      if (strikes >= 0) {
+      const strikes = words.slice(i + 1, i + 4).findIndex(
+        (other, k) =>
+          lex.STRIKES.has(other) || (lex.DISCHARGES.has(other) && lex.ONGOING.has(words[i + 2 + k] ?? "")),
+      );
+      if (strikes >= 0 && !has(words, lex.BILL)) {
         add("electric_shock", i, true, i + 1 + strikes);
       } else if (has(words, lex.TOUCH) && has(words, lex.FLOWS)) {
         add("electric_shock", i, true);
@@ -399,9 +445,8 @@ function saysStillGoing({ words }: Clause): boolean {
  * Past hazards stay ambiguous: the hazard question covers "since the problem
  * started", so the partner's answer settles them.
  *
- * Exception: no item of the approved question names the charger, so a "No"
- * could wrongly clear a hot charger. Any report that names the charger and
- * heat is therefore clear, however mild, past, doubtful or denied.
+ * A report of a hot charger is clear however mild, past or doubtful. Only a
+ * denial ("the charger is not hot") goes to the hazard question.
  */
 export function classifyReport(text: string): ReportClassification {
   const clear = new Set<HazardTrigger>();
@@ -418,11 +463,7 @@ export function classifyReport(text: string): ReportClassification {
       for (const mention of mentions) {
         if (mention.trigger === "charger_temperature") {
           const denied = negatedBefore(clause.words, mention.start) || negatedAfter(clause.words, mention.end);
-          if (denied && !namesCharger(clause.words)) {
-            ambiguous.add("battery_temperature"); // "no heat", about nothing in particular
-          } else {
-            clear.add("charger_temperature");
-          }
+          (denied ? ambiguous : clear).add("charger_temperature");
           continue;
         }
         const past = mention.certain && isPast(clause.words, mention);

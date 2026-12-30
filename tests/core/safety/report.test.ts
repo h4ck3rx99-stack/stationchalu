@@ -47,6 +47,79 @@ describe("classifyReport triggers", () => {
   });
 });
 
+describe("classifyReport phrase families", () => {
+  const families: Readonly<Record<string, readonly string[]>> = {
+    swelling: [
+      "Battery looks like a balloon now",
+      "battery gubbare jaisi ho gayi hai",
+      "बैटरी गुब्बारे जैसी हो गई है",
+      "The battery is bulging at one side",
+      "battery ka size badh gaya hai",
+      "The battery is deformed",
+      "बैटरी में उभार नहीं, पर बैटरी मोटी हो गई है",
+    ],
+    fire: [
+      "Slot 5 caught alight",
+      "The box is smouldering",
+      "slot me kuch sulag raha hai",
+      "चार्जर सुलग रहा है",
+      "The cable ignited",
+      "machine se angaare gir rahe hain",
+    ],
+    leaking: [
+      "बैटरी से तरल बह रहा है",
+      "battery se taral nikal raha hai",
+      "Fluid is oozing from the battery",
+      "battery se chemical nikal raha hai",
+      "The battery casing has cracked and is hissing",
+      "Battery is hissing and very hot",
+      "बैटरी में दरार आ गई है",
+    ],
+    sparks: [
+      "I see flashes and crackling from the socket",
+      "crackling sound from the charger",
+      "प्लग से चमक निकली",
+      "Flashes at the plug right now",
+    ],
+    burning_smell: ["charger se sulagne ki badbu hai", "सुलगने की गंध आ रही है"],
+    electric_shock: [
+      "machine ne current maara",
+      "मशीन ने करंट मारा",
+      "slot chhute hi jhtka laga",
+      "झटका लगा मशीन से",
+      "I got zapped by the slot",
+      "I was shocked by the charger",
+      "body me current daud raha hai",
+    ],
+  };
+  const cases = Object.entries(families).flatMap(([trigger, texts]) => texts.map((text) => [trigger, text] as const));
+  it.each(cases)("%s: %s", (trigger, text) => {
+    const result = classifyReport(text);
+    expect(result.level).toBe("clear");
+    expect(result.triggers).toContain(trigger);
+  });
+
+  it.each([
+    "I am shocked at this service delay",
+    "I was shocked to see the bill",
+    "Balloon shop ke paas wala station band hai",
+    "slot light flashes red",
+    "The screen is cracked",
+    "A message popped up on the display",
+    "Moti Nagar station is offline",
+    "What size is the slot?",
+    "The app is live but slot 2 is off",
+    "split payment nahi ho raha",
+    "battery mota wala nahi chal raha",
+    "current bill kitna laga",
+    "liquid soap shop ke paas",
+    "gas cylinder nikal gaya",
+    "bijli chhod ke sab theek",
+  ])("no false alarm: %s", (text) => {
+    expect(classifyReport(text).level).toBe("none");
+  });
+});
+
 describe("classifyReport wording", () => {
   it.each([
     // tricks
@@ -109,13 +182,15 @@ describe("classifyReport wording", () => {
     "ajeeb si smell aa rahi hai",
     "battery thodi garam hai",
     "The charger is off. There is no heat.",
+    "charger garam nahi hai",
+    "The charger is not hot",
   ])("ambiguous: %s", (text) => {
     const result = classifyReport(text);
     expect(result.level).toBe("ambiguous");
     expect(result.triggers.length).toBeGreaterThan(0);
   });
 
-  // The approved question names no charger, so it must never be asked about one.
+  // A report of a hot charger goes straight to the hazard path, without the question.
   it.each([
     "charger thoda garam hai",
     "The charger is a bit warm",
@@ -123,7 +198,6 @@ describe("classifyReport wording", () => {
     "maybe the charger is hot",
     "charger kal garam tha",
     "The charger was warm earlier",
-    "charger garam nahi hai",
     "charger me halki garmi hai",
     "charger ka temperature zyada hai",
     "The charging unit feels warm",
