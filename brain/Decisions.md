@@ -25,5 +25,6 @@ Approved by Aayush before T0. `SPEC.md` holds the exact wording.
 | 14 | A state-change event cannot name `CLOSED`; only a gate event with passing evidence can | Found in T0 review: a case could be closed without proof | Rely on runtime checks only |
 | 15 | TypeScript 6 and ESLint 9 | The newest versions do not yet work with the Next.js lint rules | Drop the lint rules |
 | 16 | Fire and electric shock are clear hazards too | The original list missed both; adding them only makes the rules stricter | Rely on the "burning smell" and "sparks" entries |
+| 22 | One hazard question with a list of seven items, covering the time since the problem started; any report of a hot charger is clear | The old question named four hazards, so a "No" could clear one it never mentioned. No item names the charger | A separate question per hazard; adding the charger to the list |
 
 LLM provider: decided at T8, at zero cost.
