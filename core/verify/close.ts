@@ -70,6 +70,9 @@ export function closeCase({ events, caseId, history, now }: CloseInput): CloseRe
   const view = foldCase(events, caseId);
   if (view.state !== "VERIFYING" || view.verifyingSince === null) return refuse(`The case is ${view.state}, not VERIFYING.`);
   if (view.hazardStatus === "active" || view.hazardStatus === "asking") return refuse("A hazard is open.");
+  if (view.blockedByHazardIn !== null) {
+    return refuse(`A hazard is open in ${view.blockedByHazardIn} at the same station. It needs sign-off first.`);
+  }
   if (!Number.isFinite(now) || now < view.lastEventAt) return refuse("The time is before the latest event.");
   if (history.some((reading) => reading.stationId !== view.stationId)) {
     return refuse("The readings are from another station.");

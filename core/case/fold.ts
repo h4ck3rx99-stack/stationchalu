@@ -5,7 +5,6 @@
 import {
   SLOT_NUMBERS,
   THRESHOLDS,
-  type CaseReportedEvent,
   type CaseState,
   type CauseId,
   type CheckAnswerId,
@@ -58,7 +57,10 @@ export interface CaseView {
   /** Start of the current verification, or null when not verifying. */
   readonly verifyingSince: SimTime | null;
   readonly slotChangedAt: Readonly<Partial<Record<SlotNumber, SimTime>>>;
+  /** What must be shown working. During a case its slots only ever grow, also after reopening. */
   readonly plan: VerificationPlan;
+  /** Another case at this station whose hazard question or hazard is open. Nothing here may close. */
+  readonly blockedByHazardIn: string | null;
   readonly retiredBatteryIds: readonly string[];
   /** Slots whose bad battery must still be taken out of service; null if the slot is not known. */
   readonly awaitingRetirement: readonly (SlotNumber | null)[];
@@ -72,6 +74,10 @@ export interface CaseView {
 }
 
 interface Draft {
+  readonly caseId: string;
+  readonly stationId: string;
+  readonly timeline: TimelineItem[];
+  lastEventAt: SimTime;
   state: CaseState;
   round: number;
   checks: CaseCheck[];
@@ -81,6 +87,10 @@ interface Draft {
   actingCause: CauseId | null;
   failedFixes: CauseId[];
   affectedSlots: Set<SlotNumber>;
+  /** True once any report named no slot, so the fault could be anywhere. */
+  slotUnknown: boolean;
+  /** Every slot this case has ever had to verify. Slots are only added. */
+  mustVerify: Set<SlotNumber>;
   technicianId: string | null;
   technicianRequested: boolean;
   verifyingSince: SimTime | null;
@@ -91,16 +101,30 @@ interface Draft {
   refilled: Set<SlotNumber>;
   /** Batteries retired during the case, with the slot they came from if known. */
   retired: { batteryId: string; slot: SlotNumber | null }[];
+  /** As above, but kept when the case is reopened. */
+  retiredIds: Set<string>;
   closedAt: SimTime | null;
   verifiedSlots: readonly SlotNumber[];
 }
 
 function planFor(draft: Draft): VerificationPlan {
-  return slotsToVerify({
+  const plan = slotsToVerify({
     causeId: draft.actingCause,
-    affectedSlots: [...draft.affectedSlots],
-    refilledSlots: [...draft.placed.keys()],
+    affectedSlots: draft.slotUnknown ? [] : [...draft.affectedSlots],
+    refilledSlots: [...draft.refilled],
   });
+  return { ...plan, slots: SLOT_NUMBERS.filter((slot) => draft.mustVerify.has(slot) || plan.slots.includes(slot)) };
+}
+
+function hazardOpen(draft: Draft): boolean {
+  return draft.hazardStatus === "active" || draft.hazardStatus === "asking";
+}
+
+function blockingHazard(draft: Draft, all: Iterable<Draft>): string | null {
+  for (const other of all) {
+    if (other !== draft && other.stationId === draft.stationId && hazardOpen(other)) return other.caseId;
+  }
+  return null;
 }
 
 /**
@@ -109,7 +133,7 @@ function planFor(draft: Draft): VerificationPlan {
  */
 function awaitingRetirement(draft: Draft): (SlotNumber | null)[] {
   if (!planFor(draft).retireBadBattery) return [];
-  if (draft.affectedSlots.size === 0) return draft.retired.length > 0 ? [] : [null];
+  if (draft.slotUnknown || draft.affectedSlots.size === 0) return draft.retired.length > 0 ? [] : [null];
   const fromAffected = new Set(draft.retired.map((battery) => battery.slot));
   const moved = new Set(
     draft.retired
@@ -139,7 +163,8 @@ function applyStationEvent(draft: Draft, event: StationEvent): void {
     case "battery_placed":
       takeOut(draft, event.battery.id, event.simTime);
       draft.placed.set(event.slot, event.battery.id);
-      draft.refilled.add(event.slot);
+      // Between closing and reopening these are ordinary swaps by drivers.
+      if (draft.state !== "CLOSED") draft.refilled.add(event.slot);
       touch(draft, event.slot, event.simTime);
       break;
     case "battery_removed":
@@ -149,6 +174,7 @@ function applyStationEvent(draft: Draft, event: StationEvent): void {
     case "battery_taken_out_of_service":
       takeOut(draft, event.batteryId, event.simTime);
       draft.retired.push({ batteryId: event.batteryId, slot: event.slot });
+      draft.retiredIds.add(event.batteryId);
       touch(draft, event.slot, event.simTime);
       break;
     case "connector_reseated":
@@ -190,8 +216,6 @@ function moveTo(draft: Draft, event: Extract<StationEvent, { type: "case_state_c
     }
     draft.hazardStatus = "none";
     draft.closedAt = null;
-    draft.placed.clear();
-    draft.refilled.clear();
     draft.retired = [];
     draft.technicianId = null;
     draft.technicianRequested = false;
@@ -208,11 +232,17 @@ function moveTo(draft: Draft, event: Extract<StationEvent, { type: "case_state_c
   return null;
 }
 
-function close(draft: Draft, event: Extract<StationEvent, { type: "case_closed" }>): string | null {
+function close(
+  draft: Draft,
+  event: Extract<StationEvent, { type: "case_closed" }>,
+  all: Iterable<Draft>,
+): string | null {
   if (draft.state !== "VERIFYING" || draft.verifyingSince === null) return `the case is ${draft.state}, not VERIFYING`;
-  if (draft.hazardStatus === "active" || draft.hazardStatus === "asking") return "a hazard is open";
+  if (hazardOpen(draft)) return "a hazard is open";
+  const blocking = blockingHazard(draft, all);
+  if (blocking !== null) return `a hazard is open in ${blocking} at the same station`;
   if (awaitingRetirement(draft).length > 0) return "the bad battery is still in service";
-  if (draft.retired.some((battery) => [...draft.placed.values()].includes(battery.batteryId))) {
+  if ([...draft.placed.values()].some((batteryId) => draft.retiredIds.has(batteryId))) {
     return "a battery that is out of service is back in a slot";
   }
   const { slots } = planFor(draft);
@@ -227,9 +257,10 @@ function close(draft: Draft, event: Extract<StationEvent, { type: "case_closed" 
 }
 
 /** Applies one event of this case. Returns why it was rejected, or null. */
-function applyCaseEvent(draft: Draft, event: StationEvent): string | null {
+function applyCaseEvent(draft: Draft, event: StationEvent, all: Iterable<Draft>): string | null {
   switch (event.type) {
     case "case_reported":
+      if (event.affectedSlots.length === 0) draft.slotUnknown = true;
       for (const slot of event.affectedSlots) draft.affectedSlots.add(slot);
       return null;
     case "check_requested":
@@ -282,7 +313,7 @@ function applyCaseEvent(draft: Draft, event: StationEvent): string | null {
     case "case_state_changed":
       return moveTo(draft, event);
     case "case_closed":
-      return close(draft, event);
+      return close(draft, event, all);
     default:
       return null;
   }
@@ -294,19 +325,12 @@ export function caseIds(events: readonly StationEvent[]): string[] {
   return [...new Set(reports.map((event) => event.caseId))];
 }
 
-/**
- * Rebuilds one case; without `caseId`, the newest. Throws a RangeError if the
- * log has no such case. Pass one session's events.
- */
-export function foldCase(events: readonly StationEvent[], caseId?: string): CaseView {
-  const id = caseId ?? caseIds(events).at(-1);
-  const ordered = [...events].sort((a, b) => a.seq - b.seq);
-  const report = ordered.find(
-    (event): event is CaseReportedEvent => event.type === "case_reported" && event.caseId === id,
-  );
-  if (id === undefined || report === undefined) throw new RangeError(`No case ${id ?? ""} in the event log`);
-
-  const draft: Draft = {
+function newDraft(caseId: string, stationId: string): Draft {
+  return {
+    caseId,
+    stationId,
+    timeline: [],
+    lastEventAt: -Infinity,
     state: "REPORTED",
     round: 1,
     checks: [],
@@ -316,6 +340,8 @@ export function foldCase(events: readonly StationEvent[], caseId?: string): Case
     actingCause: null,
     failedFixes: [],
     affectedSlots: new Set(),
+    slotUnknown: false,
+    mustVerify: new Set(),
     technicianId: null,
     technicianRequested: false,
     verifyingSince: null,
@@ -323,27 +349,50 @@ export function foldCase(events: readonly StationEvent[], caseId?: string): Case
     placed: new Map(),
     refilled: new Set(),
     retired: [],
+    retiredIds: new Set(),
     closedAt: null,
     verifiedSlots: [],
   };
-  const timeline: TimelineItem[] = [];
-  let lastEventAt = report.simTime;
+}
 
-  for (const event of ordered.slice(ordered.indexOf(report))) {
-    if (event.sessionId !== report.sessionId) continue;
-    lastEventAt = Math.max(lastEventAt, event.simTime);
-    if ("caseId" in event && event.caseId === id) {
-      const problem = applyCaseEvent(draft, event);
-      timeline.push({ event, accepted: problem === null, problem });
-    } else if ("stationId" in event && event.stationId === report.stationId) {
-      applyStationEvent(draft, event);
+/**
+ * Rebuilds one case; without `caseId`, the newest. Throws a RangeError if the
+ * log has no such case. Pass one session's events, all of them: every case is
+ * replayed together, because a hazard in one stops the others from closing.
+ */
+export function foldCase(events: readonly StationEvent[], caseId?: string): CaseView {
+  const id = caseId ?? caseIds(events).at(-1);
+  const ordered = [...events].sort((a, b) => a.seq - b.seq);
+  const sessionId = ordered.find((event) => event.type === "case_reported" && event.caseId === id)?.sessionId;
+  const drafts = new Map<string, Draft>();
+
+  for (const event of ordered) {
+    if (event.sessionId !== sessionId) continue;
+    if (event.type === "case_reported" && !drafts.has(event.caseId)) {
+      drafts.set(event.caseId, newDraft(event.caseId, event.stationId));
+    }
+    for (const draft of drafts.values()) {
+      draft.lastEventAt = Math.max(draft.lastEventAt, event.simTime);
+      if ("caseId" in event && event.caseId !== null) {
+        if (event.caseId !== draft.caseId) continue;
+        const problem = applyCaseEvent(draft, event, drafts.values());
+        draft.timeline.push({ event, accepted: problem === null, problem });
+      } else if ("stationId" in event && event.stationId === draft.stationId) {
+        applyStationEvent(draft, event);
+      } else {
+        continue;
+      }
+      for (const slot of planFor(draft).slots) draft.mustVerify.add(slot);
     }
   }
 
+  const draft = id === undefined ? undefined : drafts.get(id);
+  if (draft === undefined || sessionId === undefined) throw new RangeError(`No case ${id ?? ""} in the event log`);
+  const { timeline } = draft;
   return {
-    caseId: id,
-    sessionId: report.sessionId,
-    stationId: report.stationId,
+    caseId: draft.caseId,
+    sessionId,
+    stationId: draft.stationId,
     state: draft.state,
     round: draft.round,
     checks: draft.checks,
@@ -359,11 +408,12 @@ export function foldCase(events: readonly StationEvent[], caseId?: string): Case
     verifyingSince: draft.verifyingSince,
     slotChangedAt: draft.slotChangedAt,
     plan: planFor(draft),
-    retiredBatteryIds: draft.retired.map((battery) => battery.batteryId),
+    blockedByHazardIn: blockingHazard(draft, drafts.values()),
+    retiredBatteryIds: [...draft.retiredIds],
     awaitingRetirement: awaitingRetirement(draft),
     closedAt: draft.closedAt,
     verifiedSlots: draft.verifiedSlots,
-    lastEventAt,
+    lastEventAt: draft.lastEventAt,
     timeline,
     rejected: timeline.filter((item) => !item.accepted),
     events: ordered,

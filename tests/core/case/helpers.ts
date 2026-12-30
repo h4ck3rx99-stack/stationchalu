@@ -1,5 +1,5 @@
 import type { CauseId, SlotNumber, StationEvent } from "../../../core/types";
-import { foldCase, transition, type CaseView, type Command, type NewEvent, type TransitionResult } from "../../../core/case";
+import { foldCase, reportFailure, transition, type CaseView, type Command, type FailureRoute, type NewEvent, type TransitionResult } from "../../../core/case";
 import type { CommandBody } from "../../../core/case/transition";
 import { DEFAULT_STATION_ID, readHistory } from "../../../core/sim";
 
@@ -48,9 +48,33 @@ export class Session {
       stationId: STATION, affectedSlots: slots, reportText: null, source: "partner" }]);
   }
 
-  view(caseId = CASE): CaseView {
-    return foldCase(this.events, caseId);
+  /** A later report, sent wherever the case rules send it. */
+  reportAgain(slots: SlotNumber[], newCaseId = "case-new"): FailureRoute {
+    const route = reportFailure(this.events, { sessionId: SESSION, stationId: STATION, slots,
+      reportText: null, source: "driver", now: this.now, newCaseId });
+    this.append(route.events);
+    return route;
   }
+  /** Diagnosed with no clear cause, then the partner taps "fixed". */
+  tapFixed(): void {
+    this.do({ type: "start_diagnosis" });
+    this.do({ type: "act", causeId: null, route: "PARTNER_FIX" });
+    this.do({ type: "partner_says_fixed", slot: null, note: null });
+  }
+
+  /** Rebuilt from the whole log, once per new event: the log only ever grows. */
+  view(caseId = CASE): CaseView {
+    if (this.cachedAt !== this.events.length) {
+      this.cache.clear();
+      this.cachedAt = this.events.length;
+    }
+    const view = this.cache.get(caseId) ?? foldCase(this.events, caseId);
+    this.cache.set(caseId, view);
+    return view;
+  }
+  private cache = new Map<string, CaseView>();
+  private cachedAt = -1;
+
   try(body: CommandBody, caseId = CASE): TransitionResult {
     const result = transition(this.view(caseId), { ...body, now: this.now } as Command);
     if (result.ok) this.append(result.events);
@@ -63,9 +87,10 @@ export class Session {
     return result;
   }
   gate(caseId = CASE): TransitionResult {
-    // The gate can use nothing from before verification began.
-    const from = this.view(caseId).verifyingSince ?? this.now;
-    const history = readHistory(this.events, STATION, Math.max(from, this.now - 12 * MINUTE), this.now);
+    // Half a minute from before verification began, so the gate can explain a refusal at once.
+    const from = Math.max(0, (this.view(caseId).verifyingSince ?? this.now) - 30 * SECOND);
+    // The gate judges the latest 3 minutes, so 4 are enough however long it has been.
+    const history = readHistory(this.events, STATION, Math.max(from, this.now - 4 * MINUTE), this.now);
     return this.try({ type: "run_gate", history }, caseId);
   }
   /** Reported, diagnosed and handed to a technician for this cause. */

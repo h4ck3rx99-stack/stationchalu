@@ -109,7 +109,9 @@ describe("closeCase", () => {
     expect(blocked.report?.slots).toEqual([3, 5]);
     expect(blocked.report?.failures.every((f) => f.slot === 5)).toBe(true);
     s.retire(5, "sim-battery-03");
-    expect(close(s).event).not.toBeNull();
+    expect(close(s)).toMatchObject({ event: null, report: { actions: [{ slot: 5, action: "insert_battery" }] } });
+    s.place(5, "sim-battery-05", 60);
+    expect(close(s.wait(3 * MINUTE)).event).not.toBeNull();
   });
 
   it("clock speed 60 needs the same 3 simulated minutes and the same readings", () => {

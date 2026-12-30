@@ -253,6 +253,9 @@ export function transition(view: CaseView, command: Command): TransitionResult {
 
     case "run_gate": {
       if (state !== "VERIFYING") return wrongState();
+      if (view.blockedByHazardIn !== null) {
+        return refuse("hazard_open", `A hazard is open in ${view.blockedByHazardIn} at the same station.`);
+      }
       const { event, report, problem } = closeCase({
         events: view.events, caseId: view.caseId, history: command.history, now,
       });
@@ -260,7 +263,7 @@ export function transition(view: CaseView, command: Command): TransitionResult {
       const result: NewEvent = { ...base, type: "gate_result", actor: "gate", result: toGateResult(report) };
       if (event !== null) return accept([result, event], report);
       if (report.outcome !== "failed") return accept([], report);
-      const why = (report.failures.find((failure) => failure.status === "fail") ?? report.failures[0])?.message;
+      const why = report.failures[0]?.message;
       return accept(
         [result, move(state, "DIAGNOSING", causeReason(view.actingCause, `verification failed. ${why ?? ""}`.trim()))],
         report,
@@ -314,7 +317,7 @@ export function reportFailure(events: readonly StationEvent[], report: FailureRe
   });
 
   const views = ids.map((id) => foldCase(mine, id)).filter((view) => view.stationId === stationId).reverse();
-  const open = views.find((view) => view.state !== "CLOSED" && sameProblem(slots, view.affectedSlots));
+  const open = views.find((view) => view.state !== "CLOSED" && sameProblem(slots, view.plan.slots));
   if (open !== undefined) return { kind: "existing", caseId: open.caseId, events: [reported(open.caseId)] };
 
   for (const view of views) {
