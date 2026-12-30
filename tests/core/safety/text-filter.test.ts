@@ -180,4 +180,35 @@ describe("filterSummary", () => {
   ])("rejects advice, requests and commands: %s", (text) => {
     expect(filterSummary(text).ok).toBe(false);
   });
+
+  it.each([
+    "The hazard has passed.",
+    "The danger is over.",
+    "The danger has passed now.",
+    "It is safe now.",
+    "The fire is out.",
+    "The smoke has stopped.",
+    "The hazard is under control.",
+    "It is no longer a hazard.",
+    "Khatra tal gaya hai.",
+    "khatra ab khatam ho gaya hai",
+    "Ab koi khatra nahi hai.",
+    "Khatra chala gaya hai.",
+    "Aag bujh gayi hai.",
+    "खतरा टल गया है।",
+    "खतरा अब खत्म हो गया है।",
+    "अब सब सुरक्षित है।",
+    "धुआं बंद नहीं था, पर अब खतरा दूर हो गया है।",
+  ])("rejects a claim that the hazard is over: %s", (text) => {
+    expect(filterSummary(text)).toEqual({ ok: false, reason: "safety_claim" });
+  });
+
+  it.each([
+    "Smoke was reported and all checks were stopped.",
+    "A hazard was reported at slot 2, so the station was blocked.",
+    "स्लॉट 2 में धुआं दिखा।",
+    "Slot 2 me khatra bataya gaya hai aur technician bheja gaya hai.",
+  ])("still allows hazard facts: %s", (text) => {
+    expect(filterSummary(text)).toEqual({ ok: true, reason: null });
+  });
 });

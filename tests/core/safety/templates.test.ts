@@ -79,4 +79,39 @@ describe("stored templates", () => {
       expect([en, filterLlmText(en, "en").ok]).toEqual([en, true]);
     }
   });
+
+  const actions = Object.keys(templates.GATE_ACTION_TEXTS) as (keyof typeof templates.GATE_ACTION_TEXTS)[];
+
+  it.each(actions)("has a filled line for the gate action %s that passes the scan", (action) => {
+    for (const [slot, batteryId] of [[3, "B-12"], [3, null], [null, "B-12"], [null, null]] as const) {
+      const text = templates.gateActionText({ action, slot, batteryId });
+      for (const line of [text.hi, text.en]) {
+        expect(line).not.toMatch(/[{}]|null|undefined/u);
+        expect([line, scanNeverAllowed(line)]).toEqual([line, null]);
+      }
+    }
+  });
+
+  it("fills in the slot and battery", () => {
+    const text = templates.gateActionText({ action: "remove_retired_battery", slot: 4, batteryId: "B$&7" });
+    expect(text.en).toBe("Please take battery B$&7 out of slot 4. It is out of service.");
+    expect(text.hi).toContain("बैटरी B$&7 को स्लॉट 4 से");
+  });
+
+  it("says which test battery to use, alone and in the gate lines", () => {
+    const hint = templates.TEST_BATTERY_HINT;
+    expect([scanNeverAllowed(hint.hi), scanNeverAllowed(hint.en)]).toEqual([null, null]);
+    expect(hint.en).toBe("Please use a working battery that is not full.");
+    for (const action of ["insert_battery", "replace_full_battery"] as const) {
+      const text = templates.gateActionText({ action, slot: 1, batteryId: null });
+      expect(text.en).toContain(hint.en);
+      expect(text.hi).toContain(hint.hi);
+    }
+  });
+
+  it("tells the partner to touch nothing and wait when a slot must be made safe", () => {
+    const text = templates.gateActionText({ action: "make_safe", slot: 2, batteryId: null });
+    expect(text.en).toMatch(/do not touch anything.*wait for the technician/isu);
+    expect(text.hi).toMatch(/हाथ न लगाएं.*टेक्नीशियन का इंतज़ार/su);
+  });
 });

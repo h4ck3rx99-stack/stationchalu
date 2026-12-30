@@ -6,7 +6,9 @@ import {
   type EvidenceItem,
   type Observation,
   type RankedCause,
+  type SimTime,
 } from "../types";
+import { confirmInCase, isSwapCheck, type DiagnosisAnswer, type SwapConfirmation } from "./confirm";
 import { extractFeatures, supersededChecks, type FeatureInput } from "./features";
 import {
   C0_FLOOR,
@@ -19,11 +21,23 @@ import {
   type EvidenceId,
 } from "./likelihoods";
 
-export type AnswerObservation = Extract<Observation, { readonly kind: "answer" }>;
+export type AnswerObservation = DiagnosisAnswer;
 
-export interface DiagnosisInput extends FeatureInput {
+/** Evidence with, for a battery-swap answer, how it compared with the readings. */
+export interface DiagnosisEvidence extends EvidenceItem {
+  readonly confirmation?: SwapConfirmation;
+}
+
+export interface DiagnosedCause extends RankedCause {
+  readonly evidence: readonly DiagnosisEvidence[];
+}
+
+/** See "How to call diagnosis" in index.ts. */
+export interface DiagnosisInput extends Omit<FeatureInput, "swapsBeganAt"> {
   /** Every check answer in this case, in any order. */
   readonly answers: readonly AnswerObservation[];
+  /** Set while a swap check waits for its answer: when it was asked. */
+  readonly pendingSwapAskedAt?: SimTime;
   /** Causes whose fix has already failed verification, one entry per failure. */
   readonly failedFixes?: readonly CauseId[];
 }
@@ -34,6 +48,8 @@ interface Fact {
   readonly values: readonly string[] | null;
   readonly observation: Observation;
   readonly summary: string;
+  /** Battery-swap answers only. */
+  readonly confirmation?: SwapConfirmation;
 }
 
 /** Ratios this close to 1 are shown as neutral. */
@@ -97,7 +113,7 @@ function applyFailedFix(current: Beliefs, causeId: CauseId): Beliefs {
 function latestAnswers(answers: readonly AnswerObservation[]): AnswerObservation[] {
   return CHECK_IDS.flatMap((checkId) => {
     const definite = (a: AnswerObservation): number => (isModelledAnswer(checkId, a.answer) ? 1 : 0);
-    const text = (a: AnswerObservation): string => `${a.answer}|${a.slot ?? ""}|${a.detail ?? ""}`;
+    const text = (a: AnswerObservation): string => `${a.answer}|${a.slot ?? ""}|${a.detail ?? ""}|${a.askedAtSimTime ?? ""}`;
     const [best] = answers
       .filter((a) => a.checkId === checkId)
       .sort(
@@ -112,8 +128,14 @@ function latestAnswers(answers: readonly AnswerObservation[]): AnswerObservation
 
 /** Facts in one fixed order, so the order evidence arrives in cannot matter. */
 function collectFacts(input: DiagnosisInput): Fact[] {
-  const features = extractFeatures(input);
+  const swapAsks = input.answers.flatMap((a) => (isSwapCheck(a.checkId) ? (a.askedAtSimTime ?? []) : []));
+  if (input.pendingSwapAskedAt !== undefined) swapAsks.push(input.pendingSwapAskedAt);
+  const features = extractFeatures({
+    ...input,
+    swapsBeganAt: swapAsks.length > 0 ? Math.min(...swapAsks) : undefined,
+  });
   const answers = latestAnswers(input.answers);
+  const seen = [...(input.history ?? []), ...(input.reading === null ? [] : [input.reading])];
   const superseded = supersededChecks([...features.map((f) => f.observation), ...answers]);
   return [
     ...features,
@@ -129,34 +151,57 @@ function collectFacts(input: DiagnosisInput): Fact[] {
       if (superseded.has(checkId)) {
         return { ...fact, values: null, summary: "Not counted: it repeats a fact we already have." };
       }
-      return { ...fact, values: [answer], summary: likelihoodBlock(checkId)[answer].reason };
+      const reason = likelihoodBlock(checkId)[answer].reason;
+      if (!isSwapCheck(checkId)) return { ...fact, values: [answer], summary: reason };
+
+      const confirmation = confirmInCase({ ...observation, checkId }, input.answers, seen, input.affectedSlots);
+      const { outcome } = confirmation;
+      if (outcome === "conflict") {
+        return { ...fact, confirmation, values: null, summary: `Not counted: ${confirmation.reason}` };
+      }
+      if (outcome === "battery_full") {
+        const summary = "Partner-reported, not confirmed: the battery is full, so this is not counted.";
+        return { ...fact, confirmation, values: null, summary };
+      }
+      const label = outcome === "confirmed" ? "Confirmed by the readings" : "Partner-reported, not confirmed";
+      return { ...fact, confirmation, values: [answer], summary: `${label}: ${reason}` };
     }),
   ];
 }
 
+type CountedFact = Pick<Fact, "id" | "confirmation"> & { readonly values: readonly string[] };
+
+function factLikelihood({ id, values, confirmation }: CountedFact, causeId: CauseId): number {
+  const backing = confirmation?.outcome;
+  // Conflicts and full batteries never get here: they carry no values.
+  const counted = backing === "confirmed" || backing === "unconfirmed" ? backing : undefined;
+  return likelihood(id, values, causeId, counted) ?? 1;
+}
+
 /** P(values | cause) / P(values | any other cause), others weighted by their priors. */
-function likelihoodRatio(id: EvidenceId, values: readonly string[], causeId: CauseId): number {
+function likelihoodRatio(fact: CountedFact, causeId: CauseId): number {
   let weighted = 0;
   let weight = 0;
   for (const other of CAUSE_IDS) {
     if (other === causeId) continue;
-    weighted += PRIORS[other].p * (likelihood(id, values, other) ?? 1);
+    weighted += PRIORS[other].p * factLikelihood(fact, other);
     weight += PRIORS[other].p;
   }
-  return (likelihood(id, values, causeId) ?? 1) / (weighted / weight);
+  return factLikelihood(fact, causeId) / (weighted / weight);
 }
 
 function strength(item: EvidenceItem): number {
   return Math.abs(Math.log(item.likelihoodRatio ?? 1));
 }
 
-function explain(facts: readonly Fact[], causeId: CauseId): EvidenceItem[] {
+function explain(facts: readonly Fact[], causeId: CauseId): DiagnosisEvidence[] {
   return facts
-    .map(({ id, values, observation, summary }): EvidenceItem => {
-      if (values === null) return { observation, effect: "neutral", summary, likelihoodRatio: 1 };
-      const ratio = likelihoodRatio(id, values, causeId);
+    .map(({ id, values, observation, summary, confirmation }): DiagnosisEvidence => {
+      const extra = confirmation === undefined ? {} : { confirmation };
+      if (values === null) return { observation, effect: "neutral", summary, likelihoodRatio: 1, ...extra };
+      const ratio = likelihoodRatio({ id, values, confirmation }, causeId);
       const effect = ratio > NEUTRAL_BAND ? "raises" : ratio < 1 / NEUTRAL_BAND ? "lowers" : "neutral";
-      return { observation, effect, summary, likelihoodRatio: ratio };
+      return { observation, effect, summary, likelihoodRatio: ratio, ...extra };
     })
     .sort((a, b) => strength(b) - strength(a));
 }
@@ -173,7 +218,7 @@ function unknownsFor(facts: readonly Fact[], causeId: CauseId): string[] {
   return EVIDENCE_IDS.filter((id) => !settled.has(id) && !implied.has(id))
     .filter((id) =>
       Object.keys(likelihoodBlock(id)).some((value) => {
-        const ratio = likelihoodRatio(id, [value], causeId);
+        const ratio = likelihoodRatio({ id, values: [value] }, causeId);
         return ratio >= TELLING_RATIO || ratio <= 1 / TELLING_RATIO;
       }),
     )
@@ -184,12 +229,12 @@ function unknownsFor(facts: readonly Fact[], causeId: CauseId): string[] {
  * Ranks all causes, most likely first: log prior plus the log likelihood of
  * each fact, then the C0 floor, then a penalty for each fix that has failed.
  */
-export function rank(input: DiagnosisInput): RankedCause[] {
+export function rank(input: DiagnosisInput): DiagnosedCause[] {
   const facts = collectFacts(input);
   const logs = beliefs((id) =>
     facts.reduce(
       (sum, fact) =>
-        fact.values === null ? sum : sum + Math.log(likelihood(fact.id, fact.values, id) ?? 1),
+        fact.values === null ? sum : sum + Math.log(factLikelihood({ ...fact, values: fact.values }, id)),
       Math.log(PRIORS[id].p),
     ),
   );
