@@ -22,11 +22,15 @@ import {
 import { closeCase } from "../verify/close";
 import { toGateResult, type GateReport } from "../verify/gate";
 import { caseIds, foldCase, type CaseView } from "./fold";
-import { ALLOWED_MOVES, causeReason, type NewEvent } from "./rules";
+import { ALLOWED_MOVES, CANNOT_VERIFY, causeReason, repeatProblem, type NewEvent } from "./rules";
 
 export type CommandBody =
   | { readonly type: "start_diagnosis" }
-  | { readonly type: "request_check"; readonly checkId: CheckId }
+  /**
+   * `repeat` allows a battery swap check that was already asked in this round
+   * to be asked once more. Set it when `swapFollowUp` says to ask again.
+   */
+  | { readonly type: "request_check"; readonly checkId: CheckId; readonly repeat?: boolean }
   | {
       readonly type: "answer_check";
       readonly checkId: CheckId;
@@ -148,7 +152,10 @@ export function transition(view: CaseView, command: Command): TransitionResult {
         return refuse("not_allowed", "One check at a time: the last one is not answered yet.");
       }
       if (thisRound.some((check) => check.checkId === command.checkId)) {
-        return refuse("not_allowed", "This check was already asked in this round.");
+        const problem = command.repeat === true
+          ? repeatProblem(command.checkId, view.checks)
+          : "This check was already asked in this round.";
+        if (problem !== null) return refuse("not_allowed", problem);
       }
       if (view.checksThisCase >= MAX_CHECKS_PER_CASE) {
         return refuse("check_limit", `This case has used all ${MAX_CHECKS_PER_CASE} checks.`);
@@ -262,6 +269,11 @@ export function transition(view: CaseView, command: Command): TransitionResult {
       }
       const result: NewEvent = { ...base, type: "gate_result", actor: "gate", result: toGateResult(report) };
       if (event !== null) return accept([result, event], report);
+      if (report.outcome === "cannot_verify") {
+        const lost = report.silent ? "no readings" : "too many readings are missing";
+        const text = `${CANNOT_VERIFY} ${lost}. We do not know if the fix worked.`;
+        return accept([result, move(state, "DIAGNOSING", text)], report);
+      }
       if (report.outcome !== "failed") return accept([], report);
       const why = report.failures[0]?.message;
       return accept(

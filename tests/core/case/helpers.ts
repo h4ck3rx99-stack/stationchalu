@@ -1,4 +1,4 @@
-import type { CauseId, SlotNumber, StationEvent, StationReading } from "../../../core/types";
+import { SLOT_NUMBERS, type CauseId, type SlotNumber, type StationEvent, type StationReading } from "../../../core/types";
 import { foldCase, reportFailure, transition, type CaseView, type Command, type FailureRoute, type NewEvent, type TransitionResult } from "../../../core/case";
 import type { CommandBody } from "../../../core/case/transition";
 import { DEFAULT_STATION_ID, SIM_READ_GRID_MS, readHistory } from "../../../core/sim";
@@ -9,12 +9,58 @@ export const CASE = "case-1";
 export const SECOND = 1_000;
 export const MINUTE = 60 * SECOND;
 
+/**
+ * What the gate gets for one reading time: the reading, one with no values, one
+ * without the charge and status of any slot, or nothing at all.
+ */
+export type Loss = "none" | "blank" | "no charge" | "gone";
+
+/** A number from 0 to 1 for a time and a seed, always the same for the same two. */
+export function shareAt(readAt: number, seed: number): number {
+  let t = Math.imul(readAt / SECOND + 1, 0x9e3779b1) ^ Math.imul(seed + 1, 0x85ebca6b);
+  t = Math.imul(t ^ (t >>> 15), 0x2c1b3c6d);
+  t = Math.imul(t ^ (t >>> 12), 0x297a2d39);
+  return ((t ^ (t >>> 15)) >>> 0) / 4294967296;
+}
+
+/** Loses one reading in four, half as blanks and half as gaps. */
+export function quarterLost(seed: number, until = Infinity): (readAt: number) => Loss {
+  return (readAt) => {
+    if (readAt >= until) return "none";
+    const share = shareAt(readAt, seed);
+    return share < 0.125 ? "blank" : share < 0.25 ? "gone" : "none";
+  };
+}
+
+/** A reading that arrived with no values: last seen before this one, everything unknown. */
+export function blank(reading: StationReading): StationReading {
+  const lastSeen = reading.readAt - SIM_READ_GRID_MS;
+  return {
+    ...reading, lastSeen, supplyVoltage: null, supplyPresent: null, networkUp: null,
+    slots: Object.fromEntries(SLOT_NUMBERS.map((slot) => [slot, {
+      ...reading.slots[slot], voltage: null, current: null, soc: null, batteryTemp: null,
+      chargerTemp: null, status: null, errorCode: null, lastSeen,
+    }])) as unknown as StationReading["slots"],
+  };
+}
+
+function withoutCharge(reading: StationReading): StationReading {
+  return {
+    ...reading,
+    slots: Object.fromEntries(SLOT_NUMBERS.map((slot) => [slot, { ...reading.slots[slot], soc: null, status: null }])) as unknown as StationReading["slots"],
+  };
+}
+
 type Loose<T> = T extends unknown ? Omit<T, "sessionId" | "simTime" | "actor"> : never;
 
 /** A session: an event log plus a clock, driven the way the API will drive it. */
 export class Session {
   events: StationEvent[] = [];
   now = 0;
+  /** Which readings get lost on their way to the gate. */
+  loss: (readAt: number) => Loss = () => "none";
+  /** How far back the gate gets readings. It judges the latest 3 minutes, so 4 are usually enough. */
+  lookBack = 4 * MINUTE;
 
   constructor(seed = "seed-a") {
     this.add({ type: "session_started", seed, serverTime: 0, speed: 1 });
@@ -25,6 +71,8 @@ export class Session {
     const other = new Session();
     other.events = [...this.events];
     other.now = this.now;
+    other.loss = this.loss;
+    other.lookBack = this.lookBack;
     other.past = new Map(this.past);
     return other;
   }
@@ -116,8 +164,11 @@ export class Session {
   gate(caseId = CASE): TransitionResult {
     // Half a minute from before verification began, so the gate can explain a refusal at once.
     const from = Math.max(0, (this.view(caseId).verifyingSince ?? this.now) - 30 * SECOND);
-    // The gate judges the latest 3 minutes, so 4 are enough however long it has been.
-    const history = this.history(Math.max(from, this.now - 4 * MINUTE));
+    const history = this.history(Math.max(from, this.now - this.lookBack)).flatMap((reading) => {
+      const loss = this.loss(reading.readAt);
+      if (loss === "gone") return [];
+      return [loss === "blank" ? blank(reading) : loss === "no charge" ? withoutCharge(reading) : reading];
+    });
     return this.try({ type: "run_gate", history }, caseId);
   }
   /** Reported, diagnosed and handed to a technician for this cause. */
