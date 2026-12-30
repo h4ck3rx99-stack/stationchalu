@@ -63,6 +63,25 @@ describe("needsTechnician", () => {
   });
 });
 
+describe("C1 at the 0.5 limit", () => {
+  const checksGone = { checksUsedInRound: 4, checksUsedInCase: 6, usefulCheckRemains: false };
+
+  it("sends nobody at 0.5", () => {
+    const rankedCauses = [cause("C1", 0.5), cause("C4", 0.5)];
+    expect(needs({ rankedCauses, ...checksGone })).toEqual([false, "wait_for_power"]);
+    expect(needs({ rankedCauses, verificationFailedAfterPartnerFix: true })).toEqual([false, "wait_for_power"]);
+  });
+
+  it("sends a technician at 0.49 once checks are used up or verification failed", () => {
+    const rankedCauses = [cause("C1", 0.49), cause("C4", 0.3)];
+    expect(needs({ rankedCauses })).toEqual([false, "not_needed_yet"]);
+    expect(needs({ rankedCauses, ...checksGone })).toEqual([true, "checks_used_up"]);
+    expect(needs({ rankedCauses, checksUsedInRound: 4 })).toEqual([true, "checks_used_up"]);
+    expect(needs({ rankedCauses, usefulCheckRemains: false })).toEqual([true, "checks_used_up"]);
+    expect(needs({ rankedCauses, verificationFailedAfterPartnerFix: true })).toEqual([true, "failed_verification"]);
+  });
+});
+
 const technician = (id: string, over: Partial<Technician> = {}): Technician => ({
   id,
   name: id,

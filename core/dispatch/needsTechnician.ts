@@ -7,6 +7,13 @@ import {
 } from "../types";
 import { CAUSE_DISPATCH, sortCauses } from "./causes";
 
+/**
+ * Our assumption: we wait for power only when an area power cut (C1) is at
+ * least as likely as everything else together. A weaker C1 must not stop a
+ * technician from being sent.
+ */
+export const C1_WAIT_MIN_PROBABILITY = 0.5;
+
 export interface NeedsTechnicianInput {
   readonly hazardStatus: HazardStatus;
   readonly rankedCauses: readonly RankedCause[];
@@ -44,7 +51,7 @@ export function needsTechnician(input: NeedsTechnicianInput): NeedsTechnicianRes
   }
 
   const top = sortCauses(input.rankedCauses)[0];
-  if (top?.causeId === "C1") {
+  if (top?.causeId === "C1" && top.probability >= C1_WAIT_MIN_PROBABILITY) {
     return {
       needed: false,
       reason: "wait_for_power",
@@ -64,7 +71,8 @@ export function needsTechnician(input: NeedsTechnicianInput): NeedsTechnicianRes
     input.checksUsedInRound >= MAX_CHECKS_PER_ROUND ||
     input.checksUsedInCase >= MAX_CHECKS_PER_CASE ||
     (top !== undefined && top.probability >= TOP_CAUSE_THRESHOLD);
-  if (diagnosisDone && top !== undefined && !CAUSE_DISPATCH[top.causeId].partnerCanFix) {
+  const weakC1 = top?.causeId === "C1";
+  if (diagnosisDone && top !== undefined && !weakC1 && !CAUSE_DISPATCH[top.causeId].partnerCanFix) {
     return {
       needed: true,
       reason: "partner_cannot_fix",
@@ -73,12 +81,12 @@ export function needsTechnician(input: NeedsTechnicianInput): NeedsTechnicianRes
   }
   if (
     input.checksUsedInCase >= MAX_CHECKS_PER_CASE ||
-    (top === undefined && !input.usefulCheckRemains)
+    (diagnosisDone && (top === undefined || weakC1))
   ) {
     return {
       needed: true,
       reason: "checks_used_up",
-      detail: `No checks are left after ${input.checksUsedInCase} in this case.`,
+      detail: `The checks are used up (${input.checksUsedInCase} in this case) without a clear fix.`,
     };
   }
   return {
