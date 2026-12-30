@@ -104,6 +104,18 @@ describe("core/ purity guard", () => {
     expectRejected("const r = Math[key]();");
   });
 
+  it("rejects aliasing or passing Math", () => {
+    expectRejected("const m = Math;");
+    expectRejected("const m = Math as unknown;");
+    expectRejected("let m = Math;");
+    expectRejected("const { random } = Math;");
+    expectRejected("const { max } = Math;");
+    expectRejected("const f = (m: unknown) => m; f(Math);");
+    expectRejected("const m = (Math); m.random();");
+    expectRejected("function take(value: unknown) { return value; } take(Math);");
+    expectAccepted("export const v = Math.max(1, 2) + Math.floor(1.5) * Math.PI;");
+  });
+
   it("does not swallow code after a string containing comment markers", () => {
     expectRejected('const url = "https://example.test/a"; const t = Date.now();');
     expectRejected('const note = "// not a comment"; const r = Math.random();');
