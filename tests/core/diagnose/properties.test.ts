@@ -43,9 +43,10 @@ function randomInput(next: () => number): DiagnosisInput {
   };
 }
 
-it("keeps every ranking valid on 2,000 random inputs", () => {
-  const next = random(20261231);
-  for (let run = 0; run < 2000; run += 1) {
+// 2,000 inputs in 8 parts, each with its own seed, so a busy machine does not hit the time limit.
+it.each([1, 2, 3, 4, 5, 6, 7, 8])("keeps every ranking valid on 250 random inputs, part %s", (part) => {
+  const next = random(20261231 + part);
+  for (let run = 0; run < 250; run += 1) {
     const input = randomInput(next);
     const ranking = rank(input);
     for (const result of [ranking, penalise(ranking, CAUSE_IDS[run % CAUSE_IDS.length])]) {
