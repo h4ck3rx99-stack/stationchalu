@@ -21,5 +21,8 @@ Approved by Aayush before T0. `SPEC.md` holds the exact wording.
 | 10 | Held-out scenarios stay outside the repo, denied to the builder, with a published hash | The score means little if the builder can see them | Trust alone |
 | 11 | The reviewer's verdict is a PR comment | One GitHub account cannot approve its own PR | A second account |
 | 12 | Telemetry sits behind one interface | The organisers may supply data; see [[Architecture]] | Call the simulator directly |
+| 13 | `null` means unknown; `"none"` means read with no error | One value for both would make a stale slot look healthy | A separate stale flag |
+| 14 | A state-change event cannot name `CLOSED`; only a gate event with passing evidence can | Found in T0 review: a case could be closed without proof | Rely on runtime checks only |
+| 15 | TypeScript 6 and ESLint 9 | The newest versions do not yet work with the Next.js lint rules | Drop the lint rules |
 
 LLM provider: decided at T8, at zero cost.
