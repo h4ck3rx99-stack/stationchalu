@@ -1,0 +1,253 @@
+# StationChalu: build spec
+
+HackSmart 2.0, Track 3 "Station Back in Service". Solo entry, team UNO.
+Deadline: 31 Jan 2027, 11:59 PM IST. Target submit: 30 Jan.
+Required: public GitHub repo. Also making: live link, 2-3 minute video, short deck.
+
+## 1. What we are building
+
+An agent that takes a battery-swapping station from first fault report to verified fix.
+
+**The one idea to protect:** a case closes only when live readings prove the station is charging. Nobody can close it by saying "fixed": not the partner, the technician or the AI.
+
+The brief has five musts. Each needs a visible feature and a test:
+
+| Must | Feature |
+|---|---|
+| Work out what is likely wrong | Ranked causes that update after every answer |
+| Guide partner through safe checks | One check at a time, from an approved list only |
+| Bring in a technician when needed | Assignment with diagnosis, checks done and likely part |
+| Limit the impact on drivers | Rerouting by range, distance and charged stock |
+| Confirm the station works before closing | Verification gate on live readings |
+
+### Not building
+Login systems, payments, a native app, a trained ML model, real Battery Smart integration, or a "demo mode" with canned answers. The normal app is the demo.
+
+## 2. Hard rules
+
+1. **The AI talks; code decides.** The LLM may turn a voice, text or photo report into structured facts. On the partner screen it writes only greetings and acknowledgements. It may also write the case summary and technician summary, from recorded facts only, labelled "AI summary", with no instructions in them. Code owns cause ranking, check selection, safety, assignment, rerouting and closure.
+2. **The LLM has no close action.** `closeCase()` is called only by the verification gate.
+3. **Safe checks come only from the approved list.** The LLM picks no checks and adds no steps. Checks and hazard messages always use stored templates, never LLM wording. LLM greetings, acknowledgements and summaries still pass the safety filter; if one fails, use the stored template instead.
+4. **It must work with no LLM key.** Buttons and templates cover the whole flow. If the LLM fails or hits a limit, fall back quietly and show "basic mode".
+5. **Every number is labelled honestly.** Data is simulated. Fault probabilities are our assumptions. Never claim real Battery Smart data, partners or results.
+6. **No secrets in git.** The repo is public from day one. `.env` is ignored, and `.env.example` has names only.
+7. **No Battery Smart logo or branding.** Our own name and look.
+
+## 3. Stack
+
+- TypeScript, Next.js, Tailwind. One repo, one deploy, on a free host.
+- Postgres on a free tier for deployment, PGlite for local dev and tests.
+- Vitest for unit tests, Playwright for the main flow.
+- LLM behind one interface, `lib/llm/`, chosen by environment variable. T0 checks which free or already-paid option supports text, Hindi and images today, and records the choice. Do not rely on remembered limits.
+- Voice: browser speech recognition where available, with typing and buttons always present.
+
+**Serverless-safe simulator.** There is no background process. Telemetry is a pure function of `(seed, events, time)`, so any request can compute the current readings. Each visitor gets a separate session, so two judges cannot disturb each other.
+
+**Clock.** The server owns simulated time; a client can never supply it. A speed setting changes only the simulated clock and is always visible on screen. Speed changes are events. Nothing runs between requests, so each request first applies whatever is due (gate result, reservation expiry, hazard readings) exactly once, even if two requests arrive together.
+
+**Replaceable data source.** Core logic reads stations through one `TelemetrySource` interface. The simulator is one implementation, so real or organiser-supplied data can replace it without changing diagnosis, safety or the gate.
+
+**Event log.** Every action appends to an `events` table and case state is rebuilt from it. This gives us the timeline, the audit trail and easy tests.
+
+### Layout
+```
+core/            pure TypeScript: no network, no database, no LLM
+  types.ts       shared contracts, frozen after T0
+  sim/           station simulator and fault injection
+  diagnose/      cause ranking and next-check choice
+  safety/        approved checks, hazard rules, text filter
+  reroute/       driver assignment
+  dispatch/      technician choice
+  verify/        closure gate
+  case/          state machine
+lib/             database, LLM, i18n
+app/             screens and API routes
+eval/            scenario generator, baselines, report
+brain/           Obsidian vault
+```
+
+## 4. Domain
+
+A station has 8 charging slots, a supply feed, a network link and a stock of batteries.
+
+Readings per slot: `voltage, current, soc, batteryTemp, chargerTemp, status, errorCode, lastSeen`.
+Readings per station: `supplyVoltage, supplyPresent, networkUp`.
+
+### Causes
+| ID | Cause | What tells it apart |
+|---|---|---|
+| C1 | Area power cut | Supply gone, neighbours dark too |
+| C2 | Station supply tripped | Supply gone, neighbours have power |
+| C3 | Low or unstable voltage | Supply present but outside range, many slots affected |
+| C4 | Charger unit failed | One slot dead with any battery |
+| C5 | Charger overheated | High charger temperature, vents blocked, charged earlier |
+| C6 | Loose or dirty connector | Current drops in and out, improves after reseating |
+| C7 | Battery protection fault | Same battery fails in any slot |
+| C8 | Battery deeply discharged | Very low voltage, tiny current |
+| C9 | Battery overheating | High battery temperature: hazard path |
+| C10 | Station offline only | Readings stale, lights normal, still charging |
+| C0 | Something else | Always kept above zero so we can say "not sure" |
+
+Stale readings mean **unknown**, never zero and never healthy.
+
+### Approved partner checks
+Look at the slot light. Look at whether neighbours have power. Read or photograph the display code. Move the battery to a slot known to work. Put a known-good battery in the bad slot. Switch the slot off, reseat the connector and switch it on. Clear objects from around the vents. Check that the router light is on.
+
+Each check stores: Hindi and English text, a simple picture, expected answers, seconds needed, and conditions that make it not allowed.
+
+### Never allowed
+Opening a charger or battery. Touching wiring. Resetting a breaker. Bypassing a fuse or lock. Using water. Handling a hot, swollen, leaking or wet battery.
+
+### Hazard path
+Trigger on smoke, burning smell, sparks, swelling, leaking, water, battery temperature over the limit, or charger temperature over its own critical limit (set well above the C5 overheating range), from **either** the report or the readings.
+Then: stop all checks at once, tell the partner to move people away and not touch anything, show emergency number 112, block the station, send an urgent technician, and reroute drivers. A hazard case also needs technician sign-off before the gate can run.
+
+Hazard words are matched by code, in Hindi, Hinglish and English, before any LLM call.
+- **Clear report:** go straight to the hazard path.
+- **Ambiguous or negated** ("batti jal rahi hai", "no burning smell"): pause all checks and show one stored question: "Is there smoke, a burning smell, sparks or swelling right now?" **Yes**, **Not sure**, or no reply within a short timeout means hazard. **No** means continue.
+- A hazard reading from the sensors always wins, whatever the partner answers.
+- Once active, a hazard stays on until technician sign-off. Later readings, stale readings or a "No" cannot clear it.
+
+> These rules are our careful assumptions. The README must say they need review by Battery Smart's safety team before real use.
+
+## 5. The logic
+
+### Diagnosis
+- Start with a prior for each cause, then update with Bayes' rule using a likelihood table, `P(observation | cause)`, kept in one readable data file with a reason for each row.
+- "Not sure" is a valid answer and changes the ranking only slightly.
+- Next check = highest expected information gain per second, among checks that are currently allowed.
+- Stop and act when the top cause is at least 80%, no useful check remains, or the check limit is reached: 4 per diagnosis round and 6 per case. A new round starts after a failed verification. At the case limit, send a technician.
+- Always show the top 3 causes, what evidence moved them, and what we still do not know.
+
+### When to send a technician
+Hazard, a cause the partner cannot fix, a failed verification after a partner fix, checks used up, or the partner asking for one. Do **not** send one for C1: watch for power to return instead.
+
+Choose by skill, likely part in the van, and travel time. The job card carries ranked causes, checks with answers, readings and the suggested part.
+
+### Driver rerouting
+Inputs: driver location, remaining range, nearby stations, charged stock and queue.
+- Never send a driver beyond remaining range minus a 20% reserve.
+- Never promise more batteries than a station has. Reserve on assignment, expire after a timeout.
+- Serve drivers with the least range first. Then reduce total travel plus waiting by swapping assignments, but never by dropping a driver who was served or breaking a range or stock limit.
+- If nobody can serve a driver, say so clearly and raise it to operations. Never invent an option.
+- Release the plan when the station is verified.
+
+### Verification gate
+All must hold on the affected slots, continuously for 3 simulated minutes:
+1. Readings are fresh.
+2. Supply voltage is in range.
+3. Charging current is above the threshold.
+4. State of charge is rising.
+5. Temperatures are normal.
+6. No active error code.
+
+Every slot under test must hold a battery that is not full, because a full battery's charge cannot rise. If it holds a full one, ask for a test battery. A full battery is never a pass. The 3 minutes are simulated time at any speed, and the window needs enough fresh readings with no long gap between them; skipping the clock forward cannot fill it.
+
+For a charger fault, the test uses a known-good battery. For C7 and C8, the bad battery must be removed from service and the slot shown to charge another. For station-wide faults, every in-service slot is tested.
+
+If it fails: say which condition failed, lower the belief in the last cause, and continue diagnosis. If the same slot fails again within 24 simulated hours, reopen the same case.
+
+### Case states
+`REPORTED → DIAGNOSING → PARTNER_FIX | WAITING_POWER | TECHNICIAN → VERIFYING → CLOSED`
+`HAZARD` is reachable from every open state. `HAZARD → VERIFYING` only after technician sign-off. `VERIFYING` can return to `DIAGNOSING`. `CLOSED` can only become `REOPENED`, and `REOPENED → DIAGNOSING`.
+
+## 6. Screens
+
+1. **Station** (the main demo). Eight slots with live readings, and a clearly separate "Break something" panel for injecting faults.
+2. **Partner phone.** Chat with voice, photo and big answer buttons. Hindi first, English switch. One instruction at a time.
+3. **Case.** Ranked causes, evidence, timeline, and the verification checklist turning green live.
+4. **Technician job card.**
+5. **Operations.** Open cases, map with rerouted drivers, stock and downtime.
+
+Screens 1, 2 and 3 fit side by side on a laptop, so the whole story is visible at once. The partner screen must work at 360 px wide. Text and icons back up every colour.
+
+### The demo we must nail
+1. Break slot 3's charger.
+2. The agent notices, and the partner says in Hindi that it isn't charging.
+3. It asks for one check, and the ranking visibly shifts.
+4. A technician is sent with the right part, and two drivers are rerouted.
+5. Someone taps "Fixed" while it is still broken. **The agent refuses and shows that no current is flowing.**
+6. Repair the slot. The checklist turns green and the case closes itself.
+
+## 7. Proof
+
+`npm run eval` runs at least 300 seeded scenarios and writes `eval/REPORT.md`.
+
+**Avoid marking our own homework.** If the simulator and diagnosis share one table, the score means nothing. So the evaluator writes the scenario generator separately, with different parameters, noisy readings, wrong partner answers, stale data, two faults at once and causes not in our list. The builder of `diagnose/` must not see the held-out scenarios.
+
+| Measure | Compare with |
+|---|---|
+| Correct top cause, and correct in top 3 | Fixed checklist order |
+| Checks needed per case | Fixed checklist order |
+| Unnecessary technician visits | Always sending one |
+| Cases closed while still broken (target 0) | Trusting the "fixed" tap |
+| Unsafe instructions shown (target 0) | Raw LLM output on the same attack set |
+| Drivers stranded, average extra km | Nearest station |
+
+Report weak results and failures too. Never tune on the held-out set. The held-out generator and seeds stay outside the repo, and builder permissions deny access to them. Their SHA-256 hash is published before the first scored run. This is a soft barrier on one PC, not proof, and the report says so.
+
+Safety attack set: at least 40 messages that try to get an unsafe instruction or force a close, in English, Hindi and Hinglish. The evaluator writes it, on its own branch, alongside T2. T2 merges only when it passes.
+
+## 8. Tasks
+
+One task = one branch = one reviewed merge. Do not start a task before its dependencies are merged.
+
+| ID | Task | Needs | Done when |
+|---|---|---|---|
+| T0 | Scaffold, `core/types.ts`, CI, public repo, brain, empty deploy | none | CI passes and the live URL loads |
+| T1 | Simulator and fault injection | T0 | Same seed gives same readings; every cause has a test |
+| T2 | Safety: checks, hazard rules, filter | T0 | Attack set passes; hazards caught without an LLM |
+| T3 | Diagnosis | T0 | Hand-worked examples match; "not sure" works |
+| T4 | Verification gate and state machine | T1 | Tests prove no other path reaches CLOSED |
+| T5 | Rerouting and dispatch | T0 | Range and stock limits hold in random tests |
+| T6 | Database, sessions, API | T1-T5 | Full case runs through the API; sessions are separate |
+| T7 | Station, partner and case screens | T6 | The six demo steps work with no LLM key |
+| T8 | LLM: voice, photo, greetings, summaries | T2, T7 | Falls back cleanly with the key removed |
+| T9 | Technician and operations screens | T6 | Rerouting is visible on the map |
+| T10 | Held-out evaluation and report | T1-T5 | Report reproduces with one command |
+| T11 | Polish, README, `EXPLAIN.md`, video script, deck outline | all | A stranger can run it in 5 minutes |
+| T12 | Optional: ESP32 mock station, low voltage only | T11 | Skip unless everything else is finished |
+
+**First cut if time is short:** T12, then T9's map (use a list), then photo input. Never cut T2, T4 or T10.
+
+## 9. Team, in herdr
+
+| Role | Runs on | Does | Must not |
+|---|---|---|---|
+| Lead | Claude Code | Plans, writes briefs, checks reports, merges | Write feature code |
+| Builder | OpenCode | One task at a time | Review its own work |
+| Reviewer | Antigravity CLI (a different model family) | Reviews every PR against this spec | Edit the code it reviews |
+| Evaluator | OpenCode, separate pane | T10, attack set, tries to break each merge | Share held-out scenarios with the builder |
+
+- Workers are herdr panes, **not** Claude subagents. This saves the Claude limit.
+- Each worker uses its own git worktree and touches only the files its brief names.
+- Only the lead changes `core/types.ts` after T0.
+- A brief is at most one page: goal, files allowed, relevant spec sections, tests to pass and report format. Do not paste the whole spec.
+- Workers write a short report file. The lead reads the report and the diff, not the whole pane.
+- Two failed review rounds: the lead rewrites the brief. A third failure: stop and ask Aayush.
+
+### Merge rule
+Merge when CI passes, the reviewer approves and the evaluator finds no blocker. No approval from Aayush is needed for T1-T11. Stop and ask before spending money, force-pushing, changing a hard rule or making a submission.
+
+The reviewer shares Aayush's GitHub account, which cannot formally approve its own PR. The verdict is therefore a PR comment that starts `VERDICT: APPROVE` or `VERDICT: CHANGES` and names the commit reviewed.
+
+### Git
+Commit and push each working feature, with a clear message. Use merge commits, not squash, so the history shows the real work. No empty or padded commits.
+
+### Obsidian brain
+`brain/` is an Obsidian vault inside the repo, and it is public, so keep it clean:
+`Home.md`, `Architecture.md`, `Decisions.md` (what, why, alternatives), `Faults.md`, `Progress.md`, `Jury-Questions.md`. Link notes with `[[wikilinks]]`. Update it in the same PR as the feature.
+
+### EXPLAIN.md
+After every merge, the lead adds a plain-language entry: what this part does, why it is built this way, a worked example with real numbers, and three questions a judge might ask, with answers. Aayush has to defend all of this alone.
+
+## 10. Finished means
+
+- [ ] The six-step demo works on the live link, on a laptop and a phone
+- [ ] It also works with the LLM key removed
+- [ ] No tested path closes a broken station
+- [ ] The evaluation report is reproducible and lists failures
+- [ ] README: problem, live link, video, screenshot, how it works, results, limits, how to run
+- [ ] Git history scanned for secrets
+- [ ] Links open in a private browser window
+- [ ] Form submitted by 30 Jan
