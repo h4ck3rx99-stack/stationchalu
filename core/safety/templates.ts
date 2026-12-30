@@ -14,10 +14,10 @@ export const HAZARD_MESSAGE: BilingualText = {
   en: "There may be danger. Move everyone away from the station. Do not touch anything. Call 112 now. We are sending a technician.",
 };
 
-/** Names every hazard a report can raise, so that "No" really rules them out. */
+/** The approved question from SPEC.md section 4. It names four hazards only; do not reword it without approval. */
 export const HAZARD_QUESTION: BilingualText = {
-  hi: "क्या अभी आग, धुआं, जलने की गंध, चिंगारी, फूली या बहुत गरम बैटरी, रिसाव, पानी या करंट का झटका है?",
-  en: "Is there fire, smoke, a burning smell, sparks, a swollen or very hot battery, a leak, water or an electric shock right now?",
+  hi: "क्या अभी धुआं, जलने की गंध, चिंगारी या सूजन है?",
+  en: "Is there smoke, a burning smell, sparks or swelling right now?",
 };
 
 export const HAZARD_ANSWERS: readonly (BilingualText & { readonly id: HazardAnswer })[] = [
