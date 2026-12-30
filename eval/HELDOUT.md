@@ -8,4 +8,6 @@
 
 A separate Gemini session wrote the scenarios from the spec and the scenario interface. Its permissions denied it the diagnosis and simulator code, and it reported that it did not read them. The lead and the builders are denied the scenario folder. All of this ran on one PC, so it is a soft barrier, not proof.
 
-After the first score, the source file is published here. Diagnosis changes made after that must not be judged with this set.
+The first and only scored run was on 31 Dec 2026, with 300 seeds: [REPORT.md](REPORT.md). The hash in the report matches the one above.
+
+The source file is still private. Aayush will publish it here so that anyone can rerun the score. Until then the held-out report cannot be reproduced from this repo alone; the development report can. Once it is public, it must not be used to judge later changes to the diagnosis.
