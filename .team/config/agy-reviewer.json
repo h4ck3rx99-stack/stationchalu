@@ -1,0 +1,24 @@
+{
+ "permissions": {
+  "allow": [
+   "command(regex:git (status|log|diff|show|fetch|rev-parse|checkout|switch|ls-files|grep)( .*)?)",
+   "command(regex:gh pr (view|diff|checkout|checks|review|comment)( .*)?)",
+   "command(regex:npm (ci|test|run)( .*)?)",
+   "command(regex:npx (vitest|playwright|tsc)( .*)?)",
+   "command(regex:node( .*)?)",
+   "command(regex:(Get-Content|Get-ChildItem|Select-String|Test-Path)( .*)?)",
+   "write_file(C:\\hacksmart\\stationchalu\\.team\\runs)",
+   "edit_file(C:\\hacksmart\\stationchalu\\.team\\runs)"
+  ],
+  "deny": [
+   "command(regex:.*\\bgit(\\.exe)?\\b.*\\b(push|commit|reset|rebase|merge|clean|config|remote)\\b.*)",
+   "command(regex:.*\\bgh(\\.exe)?\\b.*\\b(merge|close|edit|repo|api|auth|secret)\\b.*)",
+   "command(regex:.*\\bvercel\\b.*)",
+   "command(regex:.*(^|[\\s;&|(])(rm|del|rmdir|Remove-Item)\\s.*)",
+   "command(regex:.*\\.env(\\s|$|\\.local).*)",
+   "write_file(C:\\hacksmart\\wt\\reviewer)",
+   "edit_file(C:\\hacksmart\\wt\\reviewer)",
+   "read_file(C:\\hacksmart\\heldout)"
+  ]
+ }
+}

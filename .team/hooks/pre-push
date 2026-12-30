@@ -1,0 +1,9 @@
+#!/bin/sh
+# Blocks any push that writes to main, deletes a branch or rewrites history. The lead merges through PRs.
+zero=0000000000000000000000000000000000000000
+while read -r lref lsha rref rsha; do
+  case "$rref" in refs/heads/main|refs/heads/master) [ "$STATIONCHALU_LEAD_BOOTSTRAP" = 1 ] || { echo "blocked: push to $rref" >&2; exit 1; };; esac
+  [ "$lsha" = "$zero" ] && { echo "blocked: branch deletion" >&2; exit 1; }
+  if [ "$rsha" != "$zero" ] && ! git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then echo "blocked: non-fast-forward (fetch first)" >&2; exit 1; fi
+done
+exit 0

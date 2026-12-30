@@ -1,0 +1,62 @@
+{
+ "$schema": "https://opencode.ai/config.json",
+ "model": "opencode/big-pickle",
+ "autoupdate": false,
+ "mcp": {
+  "servers": {
+   "adaption": {
+    "type": "remote",
+    "url": "https://api.prod.adaptionlabs.ai/api/v1/mcp",
+    "enabled": false
+   }
+  }
+ },
+ "permission": {
+  "read": {
+   "*": "allow",
+   "*.env": "deny",
+   "*.env.*": "deny",
+   "*.env.example": "allow"
+  },
+  "webfetch": "deny",
+  "external_directory": {
+   "*": "deny",
+   "C:/hacksmart/stationchalu/.team/runs/**": "allow",
+   "C:/hacksmart/heldout/**": "allow"
+  },
+  "bash": {
+   "*": "allow",
+   "git push*--force*": "deny",
+   "git push* -f*": "deny",
+   "git push*+*": "deny",
+   "git push*main*": "deny",
+   "git push*--no-verify*": "deny",
+   "git push*--delete*": "deny",
+   "git config*": "deny",
+   "git -c *": "deny",
+   "git remote*": "deny",
+   "git reset --hard*": "deny",
+   "git clean*": "deny",
+   "git branch -D*": "deny",
+   "gh pr merge*": "deny",
+   "gh api*": "deny",
+   "gh repo*": "deny",
+   "gh auth*": "deny",
+   "gh secret*": "deny",
+   "vercel*": "deny",
+   "rm -rf*": "deny",
+   "Remove-Item*": "deny",
+   "*.env*": "deny",
+   "*git*push*main*": "deny",
+   "*git*push*--force*": "deny",
+   "*git*push* -f*": "deny",
+   "*git*push*--mirror*": "deny",
+   "*git*push*--all*": "deny",
+   "*git*--no-verify*": "deny",
+   "*gh*pr*merge*": "deny",
+   "*gh*api*": "deny",
+   "*core.hooksPath*": "deny",
+   "*GIT_CONFIG*": "deny"
+  }
+ }
+}
