@@ -10,7 +10,7 @@
 | T3c swap answers, T2b texts | Approved and clear, in `night` |
 | Gate follow-ups (T4b) | Approved and clear, in `night` |
 | T6 Database and API | Approved and clear after 2 review rounds, in `night`. Small follow-ups on `t6-followups` |
-| T10 Evaluation | Scored once on held-out scenarios. Report on branch `t10-report`, being checked |
+| T10 Evaluation | Scored once on held-out scenarios; report approved and clear, in `night` |
 | T7 Screens | In progress, branch `t7-screens` |
 | T9 Technician and operations screens | After T7 |
 | T8, T11 | Wait for Aayush |
