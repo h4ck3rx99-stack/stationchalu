@@ -183,7 +183,8 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   if (view === undefined) return noCase;
   if (view.state === "VERIFYING") {
     const { report: gate, refusal } = await lookAtGate(world, view);
-    return refuse("still_checking", refusal ?? gate?.failures[0]?.message ?? "The readings are still being checked.");
+    const [failure] = await failuresNow(world, view);
+    return refuse("still_checking", refusal ?? failure ?? gate?.failures[0]?.message ?? "The readings are still being checked.");
   }
   if (view.state === "DIAGNOSING" && view.hazardStatus !== "asking") {
     const [failure] = await failuresNow(world, view);
@@ -197,8 +198,11 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   const result = run(world, latest, { type: "partner_says_fixed", slot: latest.affectedSlots[0] ?? null, note: null });
   if (!result.ok) return fromTransition(result);
   const verifying = world.findCase(view.caseId);
-  const look = verifying === undefined ? null : await lookAtGate(world, verifying);
-  return { ok: true, notice: look?.refusal ?? look?.report?.failures[0]?.message ?? null };
+  if (verifying === undefined) return done;
+  // What is wrong at this very moment comes first: the gate's own readings may be a few seconds old.
+  const [failure] = await failuresNow(world, verifying);
+  const look = await lookAtGate(world, verifying);
+  return { ok: true, notice: look.refusal ?? failure ?? look.report?.failures[0]?.message ?? null };
 }
 
 function injectFault(world: World, { causeId, slot }: Extract<EngineCommand, { type: "inject_fault" }>): Outcome {

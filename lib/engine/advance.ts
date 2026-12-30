@@ -5,7 +5,7 @@
  */
 import { reportFailure, transition, type CaseView, type Command, type TransitionResult } from "../../core/case";
 import { choose } from "../../core/dispatch/choose";
-import { SLOT_COUNT, THRESHOLDS, type CaseReportedEvent, type SimTime, type SlotNumber } from "../../core/types";
+import { GATE_HOLD_SIM_MS, SLOT_COUNT, THRESHOLDS, type CaseReportedEvent, type SimTime, type SlotNumber } from "../../core/types";
 import { closeCase, evaluateGate, type GateAction, type GateReport } from "../../core/verify";
 import { nextStep, ranking, stationPaused } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
@@ -18,7 +18,7 @@ type WithoutNow<T> = T extends unknown ? Omit<T, "now"> : never;
 export type CommandBody = WithoutNow<Command>;
 
 /** The gate judges the latest 3 minutes. Older readings cannot change its answer. */
-const GATE_HISTORY_MS = 5 * 60_000;
+const GATE_HISTORY_MS = GATE_HOLD_SIM_MS + 20_000;
 /** From before the check began, so that a refusal can be explained at once. */
 const GATE_LEAD_MS = 30_000;
 /**

@@ -32,6 +32,14 @@ describe("every cause, from fault to closed, doing only what the screens say", (
   });
 });
 
+it.each(["C1", "C4", "C6", "C9"])("%s also closes at speed 60, where one poll skips many readings", async (causeId) => {
+  const b = await opened();
+  await b.do({ type: "set_speed", speed: 60 });
+  await b.do({ type: "inject_fault", causeId, ...(causeId === "C1" ? {} : { slot: 3 }) });
+  await b.watch(MINUTE, (each) => each.cases.length > 0);
+  expect((await followTheScreens(b)).at(-1)).toBe("CLOSED");
+});
+
 describe("hazards", () => {
   const askWith = async (text: string): Promise<[Browser, AppState]> => {
     const b = await opened();

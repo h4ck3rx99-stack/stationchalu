@@ -297,6 +297,15 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
   };
 }
 
+/** Evidence for the leading causes only: the rest would triple the size of every poll. */
+function shorten(causes: readonly RankedCause[]): RankedCause[] {
+  return causes.map((cause, index) =>
+    index < EXPLAINED_CAUSES
+      ? { ...cause, evidence: cause.evidence.slice(0, EVIDENCE_PER_CAUSE) }
+      : { ...cause, evidence: [], unknowns: [] },
+  );
+}
+
 /** A job card shows what was known when the technician was sent. Only its status moves on. */
 async function jobCards(world: World): Promise<JobCard[]> {
   return Promise.all(
@@ -312,7 +321,7 @@ async function jobCards(world: World): Promise<JobCard[]> {
         technicianId: job.technicianId,
         now: job.assignedAt,
         affectedSlots: view?.affectedSlots ?? [],
-        causes: view === undefined ? [] : await ranking(then, view),
+        causes: view === undefined ? [] : shorten(await ranking(then, view)),
         checks: view === undefined ? [] : checksDone(view),
         readings: await then.reading(),
         hazardActive: view?.hazardStatus === "active",

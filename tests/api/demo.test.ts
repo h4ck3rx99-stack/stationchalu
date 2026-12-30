@@ -104,3 +104,14 @@ it("a Fixed tap during diagnosis is refused with the reason, and starts the gate
   expect(theCase(await b.do({ type: "say_fixed" })).state).toBe("VERIFYING");
   expect(theCase(await b.watch(4 * MINUTE)).state).toBe("CLOSED");
 });
+
+it("gives the real reason even when Fixed is tapped before the first reading after the fault", async () => {
+  const b = new Browser();
+  await b.state();
+  later(SECOND);
+  await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+  await b.do({ type: "request_technician" });
+  later(SECOND);
+  expect((await b.send({ type: "say_fixed" })).notice).toContain("Slot 3: no current, 0 A");
+  expect((await b.send({ type: "say_fixed" })).error?.message).toContain("Slot 3: no current, 0 A");
+});
