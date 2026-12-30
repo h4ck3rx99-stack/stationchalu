@@ -1,4 +1,5 @@
 import type { HazardTrigger } from "../types";
+import type { GateAction } from "../verify/gate";
 import type { HazardAnswer, HazardInput } from "./hazard";
 
 /** Stored partner-screen wording. Hazard text never comes from the LLM. */
@@ -75,6 +76,95 @@ export function hazardQuestionSpeech(lang: keyof BilingualText): string {
   const list = (texts: readonly BilingualText[]): string => texts.map((text) => text[lang]).join(", ");
   const stop = lang === "hi" ? "।" : ".";
   return `${HAZARD_QUESTION[lang]} ${list(HAZARD_ITEMS)}${stop} ${list(HAZARD_ANSWERS)}${stop}`;
+}
+
+/**
+ * Which battery to use. Shown with the battery-swap checks and whenever the
+ * gate needs a test battery. It is a hint, not a check of its own.
+ */
+export const TEST_BATTERY_HINT: BilingualText = {
+  hi: "कृपया ऐसी चालू बैटरी लगाइए जो पूरी चार्ज न हो।",
+  en: "Please use a working battery that is not full.",
+};
+
+/** `{slot}` and `{battery}` are filled by gateActionText, never by the LLM. */
+interface GateActionTemplate {
+  readonly known: BilingualText;
+  /** Used when the slot, or a battery id the text needs, is not known. */
+  readonly unknown: BilingualText;
+}
+
+/** Also covers a hazard question that is still waiting for its answer. */
+const HAZARD_STILL_OPEN: BilingualText = {
+  hi: "खतरे की जांच अभी बाकी है। किसी भी चीज़ को हाथ न लगाएं। स्क्रीन पर सवाल हो तो जवाब दें, वरना टेक्नीशियन का इंतज़ार करें।",
+  en: "The hazard check is still open. Do not touch anything. If you see a question, answer it. If not, wait for the technician.",
+};
+
+export const GATE_ACTION_TEXTS: Readonly<Record<GateAction["action"], GateActionTemplate>> = {
+  insert_battery: {
+    known: {
+      hi: `स्लॉट {slot} खाली है। ${TEST_BATTERY_HINT.hi}`,
+      en: `Slot {slot} is empty. ${TEST_BATTERY_HINT.en}`,
+    },
+    unknown: TEST_BATTERY_HINT,
+  },
+  replace_full_battery: {
+    known: {
+      hi: `स्लॉट {slot} की बैटरी पूरी चार्ज है, इसे बदलना है। ${TEST_BATTERY_HINT.hi}`,
+      en: `The battery in slot {slot} is full, so it must be swapped. ${TEST_BATTERY_HINT.en}`,
+    },
+    unknown: TEST_BATTERY_HINT,
+  },
+  replace_unreadable_battery: {
+    known: {
+      hi: "स्लॉट {slot} की बैटरी का चार्ज पता नहीं चल रहा। कृपया इसकी जगह दूसरी चालू बैटरी लगाइए जो पूरी चार्ज न हो।",
+      en: "We cannot read the charge of the battery in slot {slot}. Please use another working battery that is not full.",
+    },
+    unknown: TEST_BATTERY_HINT,
+  },
+  retire_bad_battery: {
+    known: {
+      hi: "कृपया स्लॉट {slot} की खराब बैटरी निकालकर अलग रख दीजिए। इसे दोबारा इस्तेमाल न करें।",
+      en: "Please take the bad battery out of slot {slot} and keep it aside. Do not use it again.",
+    },
+    unknown: {
+      hi: "कृपया खराब बैटरी अलग रख दीजिए। इसे दोबारा इस्तेमाल न करें।",
+      en: "Please keep the bad battery aside. Do not use it again.",
+    },
+  },
+  remove_retired_battery: {
+    known: {
+      hi: "कृपया बैटरी {battery} को स्लॉट {slot} से निकाल दीजिए। यह बैटरी अब इस्तेमाल में नहीं है।",
+      en: "Please take battery {battery} out of slot {slot}. It is out of service.",
+    },
+    unknown: {
+      hi: "एक बैटरी इस्तेमाल में नहीं है, पर अभी भी स्लॉट में लगी है। कृपया उसे निकाल दीजिए।",
+      en: "A battery that is out of service is still in a slot. Please take it out.",
+    },
+  },
+  make_safe: {
+    known: {
+      hi: "स्लॉट {slot} बहुत गर्म है। दूर रहें और किसी भी चीज़ को हाथ न लगाएं। टेक्नीशियन का इंतज़ार करें।",
+      en: "Slot {slot} is very hot. Stay away and do not touch anything. Wait for the technician.",
+    },
+    unknown: {
+      hi: "एक स्लॉट बहुत गर्म है। दूर रहें और किसी भी चीज़ को हाथ न लगाएं। टेक्नीशियन का इंतज़ार करें।",
+      en: "A slot is very hot. Stay away and do not touch anything. Wait for the technician.",
+    },
+  },
+  sign_off_hazard: { known: HAZARD_STILL_OPEN, unknown: HAZARD_STILL_OPEN },
+};
+
+/** The partner's line for something the gate needs, with the slot and battery filled in. */
+export function gateActionText({ action, slot, batteryId }: Pick<GateAction, "action" | "slot" | "batteryId">): BilingualText {
+  const { known, unknown } = GATE_ACTION_TEXTS[action];
+  const missing = (text: string): boolean =>
+    (text.includes("{slot}") && slot === null) || (text.includes("{battery}") && batteryId === null);
+  const template = missing(known.en) ? unknown : known;
+  const fill = (text: string): string =>
+    // Functions, so that a "$" in an id is not read as a replacement pattern.
+    text.replace("{slot}", () => String(slot)).replace("{battery}", () => String(batteryId));
+  return { hi: fill(template.hi), en: fill(template.en) };
 }
 
 export const FALLBACK_GREETINGS: readonly BilingualText[] = [
