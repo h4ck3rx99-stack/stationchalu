@@ -65,6 +65,12 @@ describe("closeCase", () => {
     expect(closeCase({ events: ready.events, caseId: CASE, history: history(ready), now: ready.now - 1 }).event).toBeNull();
   });
 
+  it("refuses by itself while a hazard question is open, whoever calls it", () => {
+    const s = readyToClose();
+    s.do({ type: "ask_hazard_question" });
+    expect(close(s)).toMatchObject({ event: null, report: null, problem: "A hazard is open." });
+  });
+
   it("restarts the 3 minutes when the slot is touched", () => {
     const s = readyToClose();
     s.add({ type: "connector_reseated", stationId: STATION, slot: 3 });
