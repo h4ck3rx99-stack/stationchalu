@@ -15,7 +15,7 @@ const row = (seq: number, payload: Record<string, unknown> = {}): EventRow => ({
 
 const backends: [string, () => Promise<{ db: Db; stop: () => Promise<void> }>][] = [
   ["PGlite", async () => {
-    const db = createDb(await pgliteClient());
+    const db = createDb(await pgliteClient(), "memory");
     return { db, stop: () => db.close() };
   }],
   // The real Postgres driver over a real socket, with PGlite as the server.
@@ -23,7 +23,7 @@ const backends: [string, () => Promise<{ db: Db; stop: () => Promise<void> }>][]
     const server = await PGlite.create();
     const socket = new PGLiteSocketServer({ db: server, port: 0, host: "127.0.0.1", maxConnections: 5 });
     await socket.start();
-    const db = createDb(postgresClient(`postgres://postgres@${socket.getServerConn()}/postgres?sslmode=disable`));
+    const db = createDb(postgresClient(`postgres://postgres@${socket.getServerConn()}/postgres?sslmode=disable`), "postgres");
     return {
       db,
       stop: async () => {
@@ -101,11 +101,11 @@ describe.each(backends)("%s", (_name, start) => {
 it("keeps its data on disk when the server restarts", async () => {
   const folder = await mkdtemp(join(tmpdir(), "stationchalu-"));
   try {
-    const first = createDb(await pgliteClient(join(folder, "db")));
+    const first = createDb(await pgliteClient(join(folder, "db")), "postgres");
     await first.migrate();
     await first.createSession("a", 1000, [row(1, { kept: true })], 10);
     await first.close();
-    const second = createDb(await pgliteClient(join(folder, "db")));
+    const second = createDb(await pgliteClient(join(folder, "db")), "postgres");
     await second.migrate();
     expect((await second.loadSession("a", 0))?.events).toEqual([row(1, { kept: true })]);
     await second.close();

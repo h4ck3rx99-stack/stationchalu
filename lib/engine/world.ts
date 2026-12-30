@@ -1,6 +1,7 @@
 import { caseIds, foldCase, type CaseView } from "../../core/case";
 import { rebuildClock } from "../../core/sim";
-import type { CaseClosedEvent, JobCard, RankedCause, SimClock, SimTime, StationEvent, StationReading } from "../../core/types";
+import type { DiagnosedCause } from "../../core/diagnose";
+import type { CaseClosedEvent, JobCard, SimClock, SimTime, StationEvent, StationReading } from "../../core/types";
 import { coreEvents, type LogEvent, type NewLogEvent } from "./events";
 import { HOME_STATION_ID } from "./scenario";
 import { CachedTelemetry } from "./telemetry";
@@ -13,7 +14,7 @@ import { CachedTelemetry } from "./telemetry";
 export class SessionMemory {
   readonly telemetry = new CachedTelemetry([]);
   /** Rankings frozen at a past event, by case and seq. They can never change. */
-  readonly rankings = new Map<string, readonly RankedCause[]>();
+  readonly rankings = new Map<string, readonly DiagnosedCause[]>();
   /** Job cards as they were written, by id. Their status is not kept here. */
   readonly jobCards = new Map<string, JobCard>();
 }
@@ -114,9 +115,12 @@ export class World {
   reading(): Promise<StationReading> {
     return this.telemetry.getStationReading(HOME_STATION_ID, this.now);
   }
-  /** Every reading from `from` until now, unfiltered. */
-  history(from: SimTime): Promise<readonly StationReading[]> {
-    return this.telemetry.getReadingHistory(HOME_STATION_ID, Math.max(0, from), this.now);
+  readingAt(time: SimTime): Promise<StationReading> {
+    return this.telemetry.getStationReading(HOME_STATION_ID, Math.min(time, this.now));
+  }
+  /** Every reading from `from` until `to`, unfiltered. */
+  history(from: SimTime, to: SimTime = this.now): Promise<readonly StationReading[]> {
+    return this.telemetry.getReadingHistory(HOME_STATION_ID, Math.max(0, from), Math.min(to, this.now));
   }
 
   /** This session as it was just before event `seq`, at that event's time. */

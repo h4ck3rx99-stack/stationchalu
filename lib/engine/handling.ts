@@ -4,13 +4,19 @@
  * known and normal. Every text that leaves the server goes through here.
  */
 import { THRESHOLDS, type SlotNumber, type StationReading } from "../../core/types";
+import { gateActionText, type BilingualText } from "../../core/safety";
 import type { GateAction } from "../../core/verify";
 import { stationPaused } from "./diagnosis";
 import { activeJobs } from "./facts";
+import { readAsEmpty } from "./sensors";
 import type { World } from "./world";
 
 /** `wait` replaces a request that is not safe to make now. */
-export type ShownAction = Omit<GateAction, "action"> & { readonly action: GateAction["action"] | "wait" };
+export type ShownAction = Omit<GateAction, "action"> & {
+  readonly action: GateAction["action"] | "wait";
+  /** The stored text in both languages. `message` is its English half. */
+  readonly text: BilingualText;
+};
 
 const HANDLES_A_BATTERY: readonly GateAction["action"][] = [
   "insert_battery",
@@ -31,46 +37,53 @@ export function slotTouch(reading: StationReading, number: SlotNumber): SlotTouc
   if ((batteryTemp ?? 0) > THRESHOLDS.batteryNormalMaxTempC || (chargerTemp ?? 0) > THRESHOLDS.chargerNormalMaxTempC) {
     return "too_hot";
   }
-  // A slot that was read as empty has no battery whose temperature could be missing.
-  const empty = slot.battery === null && slot.status !== null && slot.errorCode !== null;
-  return chargerTemp === null || (batteryTemp === null && !empty) ? "unknown" : "safe";
+  return chargerTemp === null || (batteryTemp === null && !readAsEmpty(slot)) ? "unknown" : "safe";
 }
 
 export function technicianIsHere(world: World): boolean {
   return activeJobs(world).some((job) => job.status === "on_site");
 }
 
-/** The actions as a partner may see them. */
+/** Shown instead of a request that is not safe to make now. Our own wording, stored like the others. */
+function waitText(slot: SlotNumber | null): BilingualText {
+  return slot === null
+    ? { hi: "कृपया इंतज़ार करें और अभी किसी बैटरी को हाथ न लगाएं।", en: "Please wait, and do not touch any battery for now." }
+    : { hi: `कृपया इंतज़ार करें और अभी स्लॉट ${slot} को हाथ न लगाएं।`, en: `Please wait, and do not touch slot ${slot} for now.` };
+}
+
+/** The stored text for an action. An empty battery id says as little as none. */
+export function withText(action: GateAction): ShownAction {
+  const known = { ...action, batteryId: action.batteryId || null };
+  const text = gateActionText(known);
+  return { ...known, message: text.en, text };
+}
+
+const HAZARD_LINES: readonly GateAction["action"][] = ["make_safe", "sign_off_hazard"];
+
+/** The actions as a partner may see them. A hazard line always stands alone. */
 export async function actionsForPartner(world: World, actions: readonly GateAction[]): Promise<ShownAction[]> {
-  const reading = await world.reading();
   const paused = stationPaused(world);
+  const hazards = actions.filter((each) => HAZARD_LINES.includes(each.action));
+  if (hazards.length > 0 || paused) {
+    const open: GateAction = { slot: null, action: "sign_off_hazard", batteryId: null, message: "" };
+    const lines = (hazards.length > 0 ? hazards : [open]).map(withText);
+    // Two cases with an open hazard give the same line twice.
+    return lines.filter((line, index) => lines.findIndex((each) => each.message === line.message) === index);
+  }
+
+  const reading = await world.reading();
   const shown: ShownAction[] = [];
   const waiting = new Set<SlotNumber | null>();
   for (const action of actions) {
     const { slot } = action;
-    const safe = !paused && slot !== null && slotTouch(reading, slot) === "safe";
-    if (safe || !HANDLES_A_BATTERY.includes(action.action)) {
-      shown.push(action);
+    if (!HANDLES_A_BATTERY.includes(action.action) || (slot !== null && slotTouch(reading, slot) === "safe")) {
+      shown.push(withText(action));
       continue;
     }
-    const about = paused ? null : slot;
-    const alreadyWarned = actions.some((each) => each.action === "make_safe" && each.slot === slot);
-    if (waiting.has(about) || alreadyWarned) continue;
-    waiting.add(about);
-    shown.push({
-      slot: about,
-      action: "wait",
-      batteryId: null,
-      message:
-        about === null
-          ? "Please wait, and do not touch any battery for now."
-          : `Please wait, and do not touch slot ${about} for now.`,
-    });
+    if (waiting.has(slot)) continue;
+    waiting.add(slot);
+    const text = waitText(slot);
+    shown.push({ slot, action: "wait", batteryId: null, message: text.en, text });
   }
   return shown;
-}
-
-/** Leaves out sentences that ask for a battery to be handled. Those belong in the actions only. */
-export function factsOnly(text: string): string {
-  return text.replace(/\s*\b(?:Put in|Take (?:the|battery))\b[^.]*\./g, "").trim();
 }

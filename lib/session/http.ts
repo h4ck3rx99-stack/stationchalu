@@ -1,5 +1,5 @@
 /** The two API calls as plain Request and Response, so that tests need no server. */
-import type { AppState } from "../engine";
+import type { AppState, Reason } from "../engine";
 import { parseCommand } from "./parse";
 import { Busy, SESSION_LIFETIME_MS, createSession, deleteSession, withSession, type View } from "./service";
 
@@ -13,8 +13,10 @@ export interface ApiError {
 
 export interface CommandReply {
   readonly ok: boolean;
-  /** Something the person should know at once, such as why "fixed" is not yet accepted. */
+  /** Something the person should know at once, such as why "fixed" is not yet accepted. English. */
   readonly notice: string | null;
+  /** The code and values behind the notice or the error, to word it in any language. */
+  readonly reason: Reason | null;
   readonly error: ApiError | null;
   readonly state: AppState;
 }
@@ -97,7 +99,7 @@ export function handleCommand(request: Request): Promise<Response> {
 
     if (command.type === "reset_session") {
       const response = await openNew(async (view) => {
-        const reply: CommandReply = { ok: true, notice: null, error: null, state: await view.state() };
+        const reply: CommandReply = { ok: true, notice: null, reason: null, error: null, state: await view.state() };
         return Response.json(reply, { headers: { ...HEADERS, ETag: view.etag } });
       });
       // Only after the new one is there, so that a refusal does not lose the old one.
@@ -109,7 +111,8 @@ export function handleCommand(request: Request): Promise<Response> {
       const refused = outcome !== null && !outcome.ok;
       const reply: CommandReply = {
         ok: !refused,
-        notice: outcome?.ok ? outcome.notice : null,
+        notice: outcome?.ok ? (outcome.notice?.message ?? null) : null,
+        reason: outcome === null ? null : outcome.ok ? outcome.notice : outcome.reason,
         error: refused ? { code: outcome.code, message: outcome.message } : null,
         state: await view.state(),
       };

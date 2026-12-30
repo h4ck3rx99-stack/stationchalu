@@ -17,7 +17,7 @@ export async function startServer(): Promise<Db> {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
   vi.stubEnv("LLM_API_KEY", "");
   vi.stubEnv("LLM_PROVIDER", "");
-  const db = createDb(await pgliteClient());
+  const db = createDb(await pgliteClient(), "memory");
   await db.migrate();
   setDb(db);
   return db;

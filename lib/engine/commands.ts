@@ -12,11 +12,13 @@ import {
   type CauseId,
   type CheckId,
   type SlotNumber,
+  type StationReading,
 } from "../../core/types";
 import { failuresNow, lookAtGate, report, run } from "./advance";
-import { fixCheck, focusSlot, pendingCheck, ranking, stationPaused } from "./diagnosis";
+import { compareSwap, fixCheck, focusSlot, pendingCheck, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { faultsInPlace } from "./facts";
-import { actionsForPartner, factsOnly, slotTouch, technicianIsHere } from "./handling";
+import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
+import { actionReason, factsOnly, failureReason, type Reason } from "./reasons";
 import { activeJob } from "./jobs";
 import { HOME_STATION_ID } from "./scenario";
 import { notice } from "./sensors";
@@ -59,14 +61,17 @@ export type EngineCommandType = EngineCommand["type"];
 export interface Refusal {
   readonly code: string;
   readonly message: string;
+  /** The values behind it, if there are any. */
+  readonly reason: Reason | null;
 }
 
 export type Outcome =
-  | { readonly ok: true; readonly notice: string | null }
+  /** `notice`: something to know although the command was accepted. */
+  | { readonly ok: true; readonly notice: Reason | null }
   | ({ readonly ok: false } & Refusal);
 
 const done: Outcome = { ok: true, notice: null };
-const refuse = (code: string, message: string): Outcome => ({ ok: false, code, message });
+const refuse = (code: string, message: string, reason: Reason | null = null): Outcome => ({ ok: false, code, message, reason });
 
 /** The named case, or the newest open one that fits. */
 function pickCase(world: World, caseId: string | null, fits: (view: CaseView) => boolean): CaseView | undefined {
@@ -155,6 +160,9 @@ async function answerCheck(world: World, command: Extract<EngineCommand, { type:
   }
   const result = run(world, world.findCase(view.caseId) ?? view, { type: "answer_check", checkId, slot, answer, detail });
   if (!result.ok) return fromTransition(result);
+  // Once per answer, now, while the readings of the swap are there.
+  const compared = await compareSwap(world, view.caseId);
+  if (compared !== null) world.append([compared]);
   hazardWords(world, view.caseId, detail, null);
   return done;
 }
@@ -176,20 +184,39 @@ function answerHazard(world: World, command: Extract<EngineCommand, { type: "ans
   return done;
 }
 
+/**
+ * The first thing to say about a case that the gate has not closed yet: an open
+ * hazard, then what is wrong at this very moment (the gate's own readings may
+ * be a few seconds old), then what has to be done, then what the gate waits for.
+ */
+async function whyNotClosed(world: World, view: CaseView): Promise<Reason | null> {
+  const { report: gate, refusal, actions } = await lookAtGate(world, view);
+  if (refusal !== null) {
+    return { code: "hazard_open", conditionId: null, slot: null, measured: null, unit: null, message: factsOnly(refusal) };
+  }
+  const [failure] = await failuresNow(world, view);
+  if (failure !== undefined) return failureReason(failure);
+  const [needed] = await actionsForPartner(world, actions);
+  if (needed !== undefined) return actionReason(needed);
+  const waiting = gate?.failures[0];
+  return waiting === undefined ? null : failureReason(waiting);
+}
+
 /** A claim, never proof. It starts the gate, or is refused with what the readings show. */
 async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   const beingFixed = ["PARTNER_FIX", "TECHNICIAN", "WAITING_POWER"];
   const view = pickCase(world, caseId, (each) => beingFixed.includes(each.state) || each.state === "VERIFYING");
   if (view === undefined) return noCase;
   if (view.state === "VERIFYING") {
-    const { report: gate, refusal, actions } = await lookAtGate(world, view);
-    const [failure] = await failuresNow(world, view);
-    const [needed] = await actionsForPartner(world, actions);
-    return refuse("still_checking", refusal ?? failure ?? needed?.message ?? gate?.failures[0]?.message ?? "The readings are still being checked.");
+    const reason = await whyNotClosed(world, view);
+    return refuse("still_checking", reason?.message || "The readings are still being checked.", reason);
   }
   if (view.state === "DIAGNOSING" && view.hazardStatus !== "asking") {
     const [failure] = await failuresNow(world, view);
-    if (failure !== undefined) return refuse("still_broken", failure);
+    if (failure !== undefined) {
+      const reason = failureReason(failure);
+      return refuse("still_broken", reason.message, reason);
+    }
     // The readings look good, so let the gate decide.
     const causeId = (await ranking(world, view))[0]?.causeId ?? null;
     const acted = run(world, view, { type: "act", causeId, route: "PARTNER_FIX" });
@@ -200,11 +227,7 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   if (!result.ok) return fromTransition(result);
   const verifying = world.findCase(view.caseId);
   if (verifying === undefined) return done;
-  // What is wrong at this very moment comes first: the gate's own readings may be a few seconds old.
-  const [failure] = await failuresNow(world, verifying);
-  const look = await lookAtGate(world, verifying);
-  const [needed] = await actionsForPartner(world, look.actions);
-  return { ok: true, notice: look.refusal ?? failure ?? needed?.message ?? look.report?.failures[0]?.message ?? null };
+  return { ok: true, notice: await whyNotClosed(world, verifying) };
 }
 
 function injectFault(world: World, { causeId, slot }: Extract<EngineCommand, { type: "inject_fault" }>): Outcome {
@@ -248,6 +271,13 @@ function setSpeed(world: World, speed: number): Outcome {
   return done;
 }
 
+function refuseTouch(code: string, slot: SlotNumber, reading: StationReading, message: string): Outcome {
+  const { batteryTemp, chargerTemp } = reading.slots[slot];
+  const known = [batteryTemp, chargerTemp].filter((temp) => temp !== null);
+  const measured = known.length === 0 ? null : Math.max(...known);
+  return refuse(code, message, { code, conditionId: null, slot, measured, unit: "°C", message });
+}
+
 async function placeBattery(world: World, command: Extract<EngineCommand, { type: "place_battery" }>): Promise<Outcome> {
   const { slot, fromSlot } = command;
   if (fromSlot === slot) return refuse("same_slot", "Choose two different slots.");
@@ -255,11 +285,12 @@ async function placeBattery(world: World, command: Extract<EngineCommand, { type
   if (!technicianIsHere(world)) {
     const touched = (fromSlot === null ? [slot] : [slot, fromSlot]).map((each) => ({ each, touch: slotTouch(reading, each) }));
     const hot = touched.find(({ touch }) => touch === "too_hot");
-    if (hot !== undefined) return refuse("too_hot", `Slot ${hot.each} is too hot to touch. Keep away and wait.`);
+    if (hot !== undefined) return refuseTouch("too_hot", hot.each, reading, `Slot ${hot.each} is too hot to touch. Keep away and wait.`);
     if (stationPaused(world)) return refuse("hazard_open", "Do not touch anything while there may be a hazard.");
     const unknown = touched.find(({ touch }) => touch === "unknown");
     if (unknown !== undefined) {
-      return refuse("temperature_unknown", `The temperature of slot ${unknown.each} is not known. Please wait, and do not touch it.`);
+      const message = `The temperature of slot ${unknown.each} is not known. Please wait, and do not touch it.`;
+      return refuseTouch("temperature_unknown", unknown.each, reading, message);
     }
   }
 
@@ -268,13 +299,15 @@ async function placeBattery(world: World, command: Extract<EngineCommand, { type
   const moved = fromSlot === null ? null : now[fromSlot].batteryId;
   if (fromSlot !== null && moved === null) return refuse("no_battery", `Slot ${fromSlot} is empty.`);
 
-  // In a battery fault, the battery that comes out is the bad one: it leaves service.
+  // In a battery fault, `advance` retires the suspect once it is in no slot. If
+  // nobody knows which battery that is, it is the one that comes out now.
   const out = now[slot].batteryId;
-  const faulty = notice(reading).slots.includes(slot);
-  const retires = world.openCases.some(({ closing, plan }) =>
-    closing.awaitingRetirement.some((each) => each === slot || each === null) ||
-    (closing.awaitingRetirement.length > 0 && plan.slots.includes(slot) && faulty),
-  );
+  let retires = false;
+  for (const view of world.openCases) {
+    for (const each of view.closing.awaitingRetirement) {
+      retires ||= each === null || (each === slot && (await suspectBattery(world, view, slot)) === null);
+    }
+  }
   if (out !== null && retires) {
     world.append([
       { ...base, type: "battery_taken_out_of_service", slot, batteryId: out, reason: "Replaced during a battery fault." },
@@ -323,8 +356,7 @@ function signOff(world: World, command: Extract<EngineCommand, { type: "sign_off
 export async function apply(world: World, command: EngineCommand): Promise<Outcome> {
   const outcome = await applyCommand(world, command);
   // These texts go straight to a partner, so they may state facts but not ask for a battery to be handled.
-  if (!outcome.ok) return { ...outcome, message: factsOnly(outcome.message) || "The readings are still being checked." };
-  return { ok: true, notice: outcome.notice === null ? null : factsOnly(outcome.notice) || null };
+  return outcome.ok ? outcome : { ...outcome, message: factsOnly(outcome.message) };
 }
 
 async function applyCommand(world: World, command: EngineCommand): Promise<Outcome> {

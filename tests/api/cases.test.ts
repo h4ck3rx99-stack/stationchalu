@@ -128,7 +128,10 @@ describe("hazards", () => {
     const first = theCase(state);
     expect(first).toMatchObject({ state: "VERIFYING", paused: true, checklist: { outcome: "refused", conditions: null } });
     expect(first.checklist?.refusal).toContain("case-2");
-    expect(first.checklist?.actions[0].action).toBe("sign_off_hazard");
+    // The hazard line stands alone, in both languages.
+    expect(first.checklist?.actions.map((each) => each.action)).toEqual(["sign_off_hazard"]);
+    expect(first.checklist?.actions[0].text.hi).toContain("हाथ न लगाएं");
+    expect(await b.send({ type: "say_fixed", caseId: "case-1" })).toMatchObject({ ok: false, reason: { code: "hazard_open" } });
   });
 });
 
@@ -146,6 +149,10 @@ describe("who may be asked to handle a battery", () => {
     const [b, state] = await needsBattery();
     expect(actions(state)).toEqual([[8, "replace_full_battery"]]);
     expect(theCase(state).checklist?.technicianActions).toEqual([]);
+    expect(theCase(state).checklist?.actions[0].text).toEqual({
+      hi: "स्लॉट 8 की बैटरी पूरी चार्ज है, इसे बदलना है। कृपया ऐसी चालू बैटरी लगाइए जो पूरी चार्ज न हो।",
+      en: "The battery in slot 8 is full, so it must be swapped. Please use a working battery that is not full.",
+    });
     const { actions: _actions, ...rest } = theCase(state).checklist ?? { actions: [] };
     expect(_actions).toHaveLength(1);
     expect(JSON.stringify(rest)).toContain("the battery is full");
@@ -167,7 +174,10 @@ describe("who may be asked to handle a battery", () => {
     const warm = await b.watch(3 * MINUTE, (each) => (each.readings.slots[8].chargerTemp ?? 0) > 58);
     expect(warm.readings.slots[8].chargerTemp).toBeLessThan(85);
     expect(actions(warm)).toEqual([[8, "wait"]]);
-    expect(await b.send({ type: "place_battery", slot: 8 })).toMatchObject({ ok: false, error: { code: "too_hot" } });
+    expect(theCase(warm).checklist?.actions[0].text.hi).toContain("स्लॉट 8 को हाथ न लगाएं");
+    const refused = await b.send({ type: "place_battery", slot: 8 });
+    expect(refused).toMatchObject({ ok: false, error: { code: "too_hot" }, reason: { code: "too_hot", slot: 8, unit: "°C" } });
+    expect(refused.reason?.measured).toBeGreaterThan(55);
     await b.do({ type: "repair", faultId: "fault-1" });
     expect(actions(await b.watch(5 * MINUTE, (each) => (each.readings.slots[8].chargerTemp ?? 99) < 54))).toEqual([[8, "replace_full_battery"]]);
   });
@@ -280,16 +290,28 @@ describe("rules of a case", () => {
     expect(theCase(await c.do({ type: "report", text: "स्लॉट ५ चार्ज नहीं कर रहा" })).affectedSlots).toEqual([5]);
   });
 
-  it("reservations run out once, and the driver is not promised twice", async () => {
+  it("plans a driver once more when the reservation runs out, and then asks operations to call", async () => {
     const b = await opened();
     await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    const first = await b.do({ type: "request_technician" });
+    expect(first.drivers.map((each) => each.status)).toEqual(["rerouted", "rerouted"]);
+    later(60 * MINUTE);
+    const second = await b.state();
+    expect(second.drivers.map((each) => each.status)).toEqual(["rerouted", "rerouted"]);
+    expect(second.drivers[0].reservation?.id).not.toBe(first.drivers[0].reservation?.id);
+    later(60 * MINUTE);
+    const third = await b.state();
+    expect(third.drivers.map((each) => each.status)).toEqual(["unserved", "unserved"]);
+    expect(third.drivers[0].plan).toMatchObject({ status: "unserved", escalatedToOperations: true });
+    later(60 * MINUTE);
+    expect((await b.state()).events.used).toBe(third.events.used);
+    // Once the station works again they can come here, and a later fault starts from the beginning.
+    await b.do({ type: "say_fixed" });
+    await b.do({ type: "repair", faultId: "fault-1" });
+    const closed = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
+    expect(closed.drivers.map((each) => each.status)).toEqual(["on_the_way", "on_the_way"]);
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
     expect((await b.do({ type: "request_technician" })).drivers.map((each) => each.status)).toEqual(["rerouted", "rerouted"]);
-    later(60 * MINUTE);
-    const state = await b.state();
-    expect(state.drivers.map((each) => each.status)).toEqual(["expired", "expired"]);
-    const { used } = state.events;
-    later(60 * MINUTE);
-    expect((await b.state()).events.used).toBe(used);
   });
 
   it("a bad fault is refused before it can break the log", async () => {

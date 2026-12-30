@@ -15,7 +15,7 @@ describe.each([
   it("goes from a broken charger to a case that closes itself", async () => {
     const b = new Browser(restarts);
     const fresh = await b.state();
-    expect(fresh).toMatchObject({ simulated: true, basicMode: true, cases: [], station: { status: "operational" } });
+    expect(fresh).toMatchObject({ simulated: true, storage: "memory", basicMode: true, cases: [], station: { status: "operational" } });
     expect(fresh.drivers.map((each) => each.status)).toEqual(["on_the_way", "on_the_way"]);
 
     // 1. Break slot 3's charger.
@@ -55,6 +55,7 @@ describe.each([
     later(1_234);
     const tapped = await b.send({ type: "say_fixed" });
     expect(tapped.notice).toContain("Slot 3: no current, 0 A");
+    expect(tapped.reason).toMatchObject({ code: "no_current", conditionId: "charging_current_above_threshold", slot: 3, measured: 0, unit: "A" });
     expect(theCase(tapped.state)).toMatchObject({ state: "VERIFYING", closedAt: null, checklist: { outcome: "waiting" } });
     expect(theCase(tapped.state).checklist?.failures[0].message).toContain("no current");
     // A second tap changes nothing.
@@ -67,7 +68,7 @@ describe.each([
     expect(theCase(repaired).state).toBe("VERIFYING");
     state = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
     expect(theCase(state)).toMatchObject({ state: "CLOSED", checklist: { outcome: "passed" } });
-    for (const condition of Object.values(theCase(state).checklist?.conditions ?? {})) expect(condition.status).toBe("pass");
+    for (const condition of Object.values(theCase(state).checklist?.conditions ?? {})) expect(condition).toMatchObject({ status: "pass", code: "ok" });
     expect(state.station.status).toBe("operational");
     expect(state.drivers.map((each) => each.status)).toEqual(["on_the_way", "on_the_way"]);
     expect(state.jobCards[0].status).toBe("cancelled");
@@ -85,6 +86,7 @@ describe.each([
     const state = await b.watch(4 * MINUTE, (each) => theCase(each).round === 2);
     expect(theCase(state)).toMatchObject({ round: 2, closedAt: null });
     expect(theCase(state).lastFailure).toContain("Slot 3: no current, 0 A");
+    expect(theCase(state).lastFailureReason).toMatchObject({ code: "no_current", slot: 3, measured: 0, unit: "A" });
     // The partner had asked for a technician, so one is still on the way.
     expect(state.jobCards).toHaveLength(1);
     expect((await b.watch(3 * MINUTE)).cases.every((each) => each.state !== "CLOSED")).toBe(true);

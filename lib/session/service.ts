@@ -1,7 +1,7 @@
 /** Ties one visitor's session to the database and the engine. The server owns the time. */
 import { createHash, randomBytes } from "node:crypto";
 import { SIM_READ_GRID_MS, rebuildClock, simTimeAt } from "../../core/sim";
-import { getDb } from "../db";
+import { getDb, type Storage } from "../db";
 import {
   SessionMemory,
   World,
@@ -91,7 +91,7 @@ async function load(id: string): Promise<{ entry: Remembered; lastSeenAt: number
 /** Runs one command. If it is refused or impossible, the world is as it was before. */
 async function tryCommand(world: World, command: EngineCommand): Promise<Outcome> {
   if (world.events.length >= MAX_EVENTS_PER_SESSION) {
-    return { ok: false, code: "session_full", message: "This demo session is full. Please reset it to go on." };
+    return { ok: false, code: "session_full", message: "This demo session is full. Please reset it to go on.", reason: null };
   }
   const before = world.events.length;
   let outcome: Outcome;
@@ -101,7 +101,7 @@ async function tryCommand(world: World, command: EngineCommand): Promise<Outcome
     if (outcome.ok) await world.reading();
   } catch (error) {
     console.error("Command failed", command.type, error);
-    outcome = { ok: false, code: "not_possible", message: "This is not possible right now." };
+    outcome = { ok: false, code: "not_possible", message: "This is not possible right now.", reason: null };
   }
   if (outcome.ok) await advance(world);
   else world.rollBack(before);
@@ -159,15 +159,15 @@ export interface View {
   readonly state: () => Promise<AppState>;
 }
 
-function view(id: string, entry: Remembered, basicMode: boolean): View {
+function view(id: string, entry: Remembered, basicMode: boolean, storage: Storage): View {
   const serverNow = Date.now();
   // The state is taken at the last reading, or at the last event if that is later.
   const at = Math.max(tickOf(simNow(entry.events, serverNow)), entry.events.at(-1)?.simTime ?? 0);
   const who = createHash("sha256").update(id).digest("hex").slice(0, 12);
   return {
-    etag: `"1-${who}-${lastSeq(entry.events)}-${at}-${basicMode ? "b" : "l"}"`,
+    etag: `"2-${who}-${lastSeq(entry.events)}-${at}-${basicMode ? "b" : "l"}${storage[0]}"`,
     state: () =>
-      buildState(new World(id, entry.events, at, serverNow, entry.memory), { basicMode, maxEvents: MAX_EVENTS_PER_SESSION }),
+      buildState(new World(id, entry.events, at, serverNow, entry.memory), { basicMode, storage, maxEvents: MAX_EVENTS_PER_SESSION }),
   };
 }
 
@@ -204,6 +204,6 @@ export async function withSession<Result>(
   if (id === null || !SESSION_ID.test(id)) return null;
   return inTurn(id, async () => {
     const updated = await update(id, command);
-    return updated === null ? null : use(view(id, updated.entry, isBasicMode()), updated.outcome);
+    return updated === null ? null : use(view(id, updated.entry, isBasicMode(), (await getDb()).storage), updated.outcome);
   });
 }

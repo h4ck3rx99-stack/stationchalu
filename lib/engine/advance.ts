@@ -5,9 +5,10 @@
  */
 import { reportFailure, transition, type CaseView, type Command, type TransitionResult } from "../../core/case";
 import { choose } from "../../core/dispatch/choose";
+import { physicalView } from "../../core/sim";
 import { GATE_HOLD_SIM_MS, SLOT_COUNT, THRESHOLDS, type CaseReportedEvent, type SimTime, type SlotNumber } from "../../core/types";
-import { closeCase, evaluateGate, type GateAction, type GateReport } from "../../core/verify";
-import { nextStep, ranking, stationPaused } from "./diagnosis";
+import { closeCase, evaluateGate, type GateAction, type GateFailure, type GateReport } from "../../core/verify";
+import { nextStep, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
 import { traffic, trafficEvents } from "./rerouting";
 import { HOME_STATION_ID, STATIONS } from "./scenario";
@@ -88,7 +89,7 @@ export function lookAtGate(world: World, view: CaseView): Promise<GateLook> {
  * What a reading taken right now shows to be wrong with this case's slots, most
  * telling first. For explaining only: it is never evidence for closing.
  */
-export async function failuresNow(world: World, view: CaseView): Promise<readonly string[]> {
+export async function failuresNow(world: World, view: CaseView): Promise<readonly GateFailure[]> {
   const report = evaluateGate({
     history: [await world.reading()],
     slots: view.plan.slots,
@@ -98,9 +99,9 @@ export async function failuresNow(world: World, view: CaseView): Promise<readonl
   // A full or empty slot draws no current, and that is not a fault.
   const cannotCharge = new Set(report.actions.filter((each) => each.action !== "make_safe").map((each) => each.slot));
   const natural = ["charging_current_above_threshold", "soc_rising"];
-  return report.failures
-    .filter((each) => each.status === "fail" && !(cannotCharge.has(each.slot) && natural.includes(each.conditionId)))
-    .map((each) => each.message);
+  return report.failures.filter(
+    (each) => each.status === "fail" && !(cannotCharge.has(each.slot) && natural.includes(each.conditionId)),
+  );
 }
 
 type Rule = (world: World) => boolean | Promise<boolean>;
@@ -166,6 +167,15 @@ const caseSteps: Rule = async (world) => {
         if (paused) break;
         const step = await nextStep(world, view);
         if (step.type === "wait") break;
+        if (step.type === "ask" && step.again) {
+          // The state machine refuses the same check twice in a round. This one
+          // repeat is what diagnosis asks for, and it still counts to the limits.
+          world.append([
+            { type: "check_requested", simTime: world.now, sessionId: world.sessionId, actor: "system",
+              caseId: view.caseId, checkId: step.checkId, round: view.round },
+          ]);
+          return true;
+        }
         const body: CommandBody =
           step.type === "ask" ? { type: "request_check", checkId: step.checkId } : { ...step };
         if (run(world, view, body).ok) return true;
@@ -182,6 +192,27 @@ const caseSteps: Rule = async (world) => {
         }
         break;
       }
+    }
+  }
+  return false;
+};
+
+/**
+ * In a battery fault, the battery that was in the slot is the bad one. Once it
+ * is in no slot any more, it counts as out of service, so that the swap made
+ * during a check does not have to be made again.
+ */
+const retireSuspects: Rule = async (world) => {
+  const present = Object.values(physicalView(world.coreEvents, HOME_STATION_ID, world.now).slots).map((slot) => slot.batteryId);
+  for (const view of world.openCases) {
+    for (const slot of view.closing.awaitingRetirement) {
+      const batteryId = slot === null ? null : await suspectBattery(world, view, slot);
+      if (batteryId === null || present.includes(batteryId)) continue;
+      world.append([
+        { type: "battery_taken_out_of_service", simTime: world.now, sessionId: world.sessionId, actor: "system",
+          stationId: HOME_STATION_ID, slot, batteryId, reason: "It was swapped out during a battery fault." },
+      ]);
+      return true;
     }
   }
   return false;
@@ -221,6 +252,7 @@ const RULES: readonly Rule[] = [
   sensorFaults,
   sendTechnician,
   moveDrivers,
+  retireSuspects,
   caseSteps,
 ];
 

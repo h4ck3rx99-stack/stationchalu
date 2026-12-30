@@ -1,8 +1,8 @@
 import { SIM_READ_GRID_MS, readStation } from "../../core/sim";
 import type { SimTime, StationEvent, StationReading, TelemetrySource } from "../../core/types";
 
-/** More than one gate window plus one diagnosis window at 5 s, so nothing is computed twice in a poll. */
-const MAX_KEPT = 400;
+/** More than a gate window plus the longest diagnosis history at 5 s, so nothing is computed twice in a poll. */
+const MAX_KEPT = 1_500;
 
 /**
  * The simulated telemetry, remembering what it has already computed. A reading

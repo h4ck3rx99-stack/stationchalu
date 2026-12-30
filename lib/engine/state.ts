@@ -7,6 +7,8 @@ import {
   HAZARD_ITEMS,
   HAZARD_MESSAGE,
   HAZARD_QUESTION,
+  TEST_BATTERY_HINT,
+  type BilingualText,
 } from "../../core/safety";
 import { physicalView, type PhysicalView } from "../../core/sim";
 import {
@@ -20,10 +22,8 @@ import {
   type Driver,
   type EvidenceItem,
   type GateConditionId,
-  type GateConditionResult,
   type HazardStatus,
   type JobCard,
-  type RankedCause,
   type RerouteResult,
   type Reservation,
   type SlotNumber,
@@ -31,17 +31,20 @@ import {
   type StationReading,
   type Technician,
 } from "../../core/types";
-import type { GateFailure, GateOutcome, GateAction } from "../../core/verify";
+import type { DiagnosedCause, SwapConfirmation, SwapFollowUp } from "../../core/diagnose";
+import type { GateOutcome } from "../../core/verify";
 import { roadDistanceKm } from "../../core/geo";
 import { SWAP_MINUTES } from "../../core/reroute/assign";
 import { lookAtGate } from "./advance";
-import { fixCheck, ifAllowed, pendingCheck, ranking, stateChanges, stationPaused } from "./diagnosis";
+import { fixCheck, followUp, ifAllowed, ifStillSafe, pendingCheck, ranking, stateChanges, stationPaused } from "./diagnosis";
 import type { LogEvent } from "./events";
 import { faultsInPlace, type FaultInPlace } from "./facts";
-import { actionsForPartner, factsOnly, technicianIsHere, type ShownAction } from "./handling";
+import { actionsForPartner, technicianIsHere, withText, type ShownAction } from "./handling";
+import { conditionStates, factsOnly, failureReason, resultReason, type ConditionState, type Reason } from "./reasons";
 import { activeJob, jobs, technicians } from "./jobs";
 import { stations, traffic } from "./rerouting";
 import { HOME_STATION_ID } from "./scenario";
+import type { Storage } from "../db";
 import type { World } from "./world";
 
 /** How many causes are shown with their evidence. */
@@ -50,29 +53,34 @@ const EVIDENCE_PER_CAUSE = 6;
 /** Older closed cases stay in the log, but are left out here. */
 const MAX_CASES = 10;
 
+export interface EvidenceState extends Pick<EvidenceItem, "effect" | "summary" | "likelihoodRatio"> {
+  /** For a battery-swap answer: how it compared with the readings. */
+  readonly confirmation?: SwapConfirmation;
+}
+
 export interface CauseState {
   readonly causeId: CauseId;
   readonly probability: number;
   /** For the top 3 only; empty for the rest. */
-  readonly evidence: readonly Pick<EvidenceItem, "effect" | "summary" | "likelihoodRatio">[];
+  readonly evidence: readonly EvidenceState[];
   readonly unknowns: readonly string[];
 }
 
 export interface ChecklistState {
   readonly outcome: GateOutcome | "refused";
   /** The six conditions, or null when the gate would not run. */
-  readonly conditions: Readonly<Record<GateConditionId, GateConditionResult>> | null;
+  readonly conditions: Readonly<Record<GateConditionId, ConditionState>> | null;
   readonly heldSimMs: number;
   readonly requiredSimMs: number;
   /** Most telling first. */
-  readonly failures: readonly GateFailure[];
+  readonly failures: readonly Reason[];
   /**
    * What the partner can do to get the case closed. Already checked for safety:
    * a request to handle a battery becomes `wait` when that is not safe.
    */
   readonly actions: readonly ShownAction[];
   /** Everything there is to do, for the technician's screen only. Empty unless one is at the station. */
-  readonly technicianActions: readonly GateAction[];
+  readonly technicianActions: readonly ShownAction[];
   /** Why the gate would not run, such as an open hazard. */
   readonly refusal: string | null;
 }
@@ -110,6 +118,10 @@ export interface CaseStateView {
   readonly ranking: readonly CauseState[];
   /** The one thing the partner is asked now, or null. */
   readonly currentCheck: CheckDefinition | null;
+  /** Why this check is asked a second time, or null. */
+  readonly checkFollowUp: SwapFollowUp | null;
+  /** Say this with the check or the fix: which battery to use. */
+  readonly checkHint: BilingualText | null;
   /** The approved step to take as the fix, in PARTNER_FIX only. Answer it like a check. */
   readonly partnerFix: CheckDefinition | null;
   readonly checksDone: readonly CheckRecord[];
@@ -117,6 +129,8 @@ export interface CaseStateView {
   readonly checklist: ChecklistState | null;
   /** Why the last verification failed, or null. */
   readonly lastFailure: string | null;
+  /** The same as a code with values. */
+  readonly lastFailureReason: Reason | null;
   readonly jobCardId: string | null;
   /** True while a technician is needed and none is free. Operations must act. */
   readonly noTechnicianFree: boolean;
@@ -134,6 +148,8 @@ export interface DriverState {
 export interface AppState {
   /** Always true: no real station is connected. */
   readonly simulated: true;
+  /** `memory`: sessions are lost when the server restarts, so the screen should say so. */
+  readonly storage: Storage;
   /** True when no LLM is set up. Everything still works, with stored texts. */
   readonly basicMode: boolean;
   readonly clock: {
@@ -169,18 +185,26 @@ export interface AppState {
 }
 
 export interface StateOptions {
+  readonly storage: Storage;
   readonly basicMode: boolean;
   readonly maxEvents: number;
 }
 
-function explain(causes: readonly RankedCause[]): CauseState[] {
+/** The strongest evidence, and every compared swap answer even if it was not counted. */
+function telling(evidence: DiagnosedCause["evidence"]): DiagnosedCause["evidence"] {
+  return evidence.filter((item, index) => index < EVIDENCE_PER_CAUSE || item.confirmation !== undefined);
+}
+
+function explain(causes: readonly DiagnosedCause[]): CauseState[] {
   return causes.map(({ causeId, probability, evidence, unknowns }, index) => {
     const shown = index < EXPLAINED_CAUSES;
     return {
       causeId,
       probability,
       evidence: shown
-        ? evidence.slice(0, EVIDENCE_PER_CAUSE).map(({ effect, summary, likelihoodRatio }) => ({ effect, summary, likelihoodRatio }))
+        ? telling(evidence).map(({ effect, summary, likelihoodRatio, confirmation }) => ({
+            effect, summary, likelihoodRatio, ...(confirmation === undefined ? {} : { confirmation }),
+          }))
         : [],
       unknowns: shown ? unknowns : [],
     };
@@ -207,6 +231,13 @@ function describe(event: LogEvent): string {
       return `Technician ${event.technicianId} is on the way.`;
     case "technician_arrived":
       return "The technician arrived.";
+    case "swap_compared":
+      return {
+        confirmed: "The readings confirm this answer.",
+        conflict: "The readings show the opposite, so this answer is not counted.",
+        unconfirmed: "The readings cannot confirm this answer.",
+        battery_full: "The battery was full, so this answer is not counted.",
+      }[event.outcome];
     case "technician_sign_off":
       return "The technician signed off.";
     case "hazard_question_asked":
@@ -230,27 +261,17 @@ function timeline(world: World, view: CaseView): TimelineState[] {
   );
 }
 
-function withFactsOnly(
-  conditions: Readonly<Record<GateConditionId, GateConditionResult>>,
-): Record<GateConditionId, GateConditionResult> {
-  return Object.fromEntries(
-    Object.entries(conditions).map(([id, condition]) => [
-      id, { ...condition, detail: condition.detail === null ? null : factsOnly(condition.detail) },
-    ]),
-  ) as Record<GateConditionId, GateConditionResult>;
-}
-
 async function checklist(world: World, view: CaseView): Promise<ChecklistState | null> {
   if (view.state === "VERIFYING") {
     const { report, refusal, actions } = await lookAtGate(world, view);
     return {
       outcome: report?.outcome ?? "refused",
-      conditions: report === null ? null : withFactsOnly(report.conditions),
+      conditions: report === null ? null : conditionStates(report.conditions),
       heldSimMs: report?.heldSimMs ?? 0,
       requiredSimMs: report?.requiredSimMs ?? 0,
-      failures: (report?.failures ?? []).map((failure) => ({ ...failure, message: factsOnly(failure.message) })),
+      failures: (report?.failures ?? []).map(failureReason),
       actions: await actionsForPartner(world, actions),
-      technicianActions: technicianIsHere(world) ? actions : [],
+      technicianActions: technicianIsHere(world) ? actions.map(withText) : [],
       refusal,
     };
   }
@@ -259,7 +280,7 @@ async function checklist(world: World, view: CaseView): Promise<ChecklistState |
   if (closing === undefined) return null;
   const { gate, continuousHoldSimMs, requiredHoldSimMs } = closing.evidence;
   return {
-    outcome: "passed", conditions: withFactsOnly(gate.conditions), heldSimMs: continuousHoldSimMs,
+    outcome: "passed", conditions: conditionStates(gate.conditions), heldSimMs: continuousHoldSimMs,
     requiredSimMs: requiredHoldSimMs, failures: [], actions: [], technicianActions: [], refusal: null,
   };
 }
@@ -278,6 +299,9 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
   const fix = view.state === "PARTNER_FIX" ? fixCheck(view.actingCause) : null;
   const { clock } = world;
   const failed = stateChanges(view).findLast((change) => change.from === "VERIFYING" && change.to === "DIAGNOSING");
+  const failedGate = view.timeline.findLast(({ event }) => event.type === "gate_result" && !event.result.passed)?.event;
+  const currentCheck = pending === null || paused ? null : (await ifStillSafe(world, view, pending)).check;
+  const partnerFix = fix === null || paused ? null : (await ifAllowed(world, view, fix)).check;
   const needsTechnician = (view.state === "TECHNICIAN" || view.state === "HAZARD") && activeJob(world, view) === undefined;
   return {
     id: view.caseId,
@@ -302,11 +326,14 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
     },
     paused,
     ranking: explain(await ranking(world, view)),
-    currentCheck: pending === null || paused ? null : (await ifAllowed(world, view, pending)).check,
-    partnerFix: fix === null || paused ? null : (await ifAllowed(world, view, fix)).check,
+    currentCheck,
+    checkFollowUp: currentCheck === null ? null : followUp(world, view),
+    checkHint: [currentCheck, partnerFix].some((each) => each?.id === "put_good_battery_in_bad_slot") ? TEST_BATTERY_HINT : null,
+    partnerFix,
     checksDone: checksDone(view),
     checklist: await checklist(world, view),
     lastFailure: failed?.reason ? factsOnly(failed.reason) : null,
+    lastFailureReason: failedGate?.type === "gate_result" ? resultReason(failedGate.result) : null,
     jobCardId: jobs(world).findLast((job) => job.caseId === view.caseId)?.jobCardId ?? null,
     noTechnicianFree: needsTechnician,
     timeline: timeline(world, view),
@@ -314,10 +341,10 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
 }
 
 /** Evidence for the leading causes only: the rest would triple the size of every poll. */
-function shorten(causes: readonly RankedCause[]): RankedCause[] {
+function shorten(causes: readonly DiagnosedCause[]): DiagnosedCause[] {
   return causes.map((cause, index) =>
     index < EXPLAINED_CAUSES
-      ? { ...cause, evidence: cause.evidence.slice(0, EVIDENCE_PER_CAUSE) }
+      ? { ...cause, evidence: telling(cause.evidence) }
       : { ...cause, evidence: [], unknowns: [] },
   );
 }
@@ -349,10 +376,13 @@ async function jobCards(world: World): Promise<JobCard[]> {
 }
 
 function drivers(world: World): DriverState[] {
-  const { drivers: all, reservations, unserved } = traffic(world);
+  const { drivers: all, reservations, unserved, plannedAt } = traffic(world);
+  const lastClosing = world.closings.at(-1)?.seq ?? 0;
   const places = new Map(stations(world).map((station) => [station.id, station]));
   return all.map((driver): DriverState => {
     const reservation = reservations.findLast((each) => each.driverId === driver.id) ?? null;
+    // A closing ends the disruption, so whatever was planned for it is over.
+    if ((plannedAt.get(driver.id) ?? 0) <= lastClosing) return { driver, status: "on_the_way", plan: null, reservation: null };
     const missed = unserved.get(driver.id);
     if (missed !== undefined) {
       return {
@@ -386,6 +416,7 @@ export async function buildState(world: World, options: StateOptions): Promise<A
   const home = places.find((station) => station.id === HOME_STATION_ID) ?? places[0];
   return {
     simulated: true,
+    storage: options.storage,
     basicMode: options.basicMode,
     clock: {
       simTime: world.now,

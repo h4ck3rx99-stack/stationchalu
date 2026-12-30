@@ -1,18 +1,19 @@
 import type { SqlClient } from "./client";
 import { createDb, type Db } from "./store";
 
-export type { Db, EventRow, LoadedSession } from "./store";
+export type { Db, EventRow, LoadedSession, Storage } from "./store";
 
 /** Kept on globalThis, so a code reload in development does not open the database twice. */
 const shared = globalThis as typeof globalThis & { stationChaluDb?: Promise<Db> };
 
 async function open(): Promise<Db> {
   const url = process.env.DATABASE_URL;
+  const folder = process.env.NODE_ENV === "development" ? ".pglite" : undefined;
   let client: SqlClient;
   // Loaded only when needed: PGlite is large, and a deployment never uses it.
   if (url) client = (await import("./postgres")).postgresClient(url);
-  else client = await (await import("./pglite")).pgliteClient(process.env.NODE_ENV === "development" ? ".pglite" : undefined);
-  const db = createDb(client);
+  else client = await (await import("./pglite")).pgliteClient(folder);
+  const db = createDb(client, url || folder !== undefined ? "postgres" : "memory");
   await db.migrate();
   return db;
 }

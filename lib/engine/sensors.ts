@@ -21,6 +21,11 @@ function isFresh(lastSeen: number | null, readAt: number): boolean {
   return lastSeen !== null && readAt - lastSeen <= THRESHOLDS.staleAfterMs;
 }
 
+/** A fresh reading that says there is no battery. Its missing battery temperature hides nothing. */
+export function readAsEmpty(slot: SlotReading): boolean {
+  return slot.battery === null && slot.status !== null && slot.errorCode !== null;
+}
+
 function slotIsFaulty(slot: SlotReading): boolean {
   if (slot.errorCode !== null && slot.errorCode !== NO_ERROR_CODE) return true;
   if (slot.chargerTemp !== null && slot.chargerTemp >= THRESHOLDS.chargerOverheatTempC) return true;

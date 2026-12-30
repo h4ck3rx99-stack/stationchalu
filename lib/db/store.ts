@@ -15,8 +15,15 @@ export interface LoadedSession {
   readonly events: readonly EventRow[];
 }
 
+/**
+ * `memory` means that everything is lost when this server stops. A database on
+ * disk, also a local one, is `postgres`.
+ */
+export type Storage = "memory" | "postgres";
+
 /** Every method that touches events takes a session id: nothing reads across sessions. */
 export interface Db {
+  readonly storage: Storage;
   /** Safe to run again, and safe if two servers start together. */
   migrate(): Promise<void>;
   /**
@@ -75,8 +82,10 @@ async function insertEvents(sql: SqlRunner, id: string, events: readonly EventRo
   );
 }
 
-export function createDb(client: SqlClient): Db {
+export function createDb(client: SqlClient, storage: Storage): Db {
   return {
+    storage,
+
     migrate: () =>
       client.transaction(async (sql) => {
         await sql.query(`select pg_advisory_xact_lock(${MIGRATION_LOCK})`);
