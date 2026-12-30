@@ -283,6 +283,8 @@ export const HAZARD_STATUSES = ["none", "asking", "active", "signed_off"] as con
 export type HazardStatus = (typeof HAZARD_STATUSES)[number];
 
 export const HAZARD_TRIGGERS = [
+  "fire",
+  "electric_shock",
   "smoke",
   "burning_smell",
   "sparks",
