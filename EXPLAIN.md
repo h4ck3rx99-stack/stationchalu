@@ -134,3 +134,26 @@ All three are permanent tests that must never be removed. The lesson: people who
 1. *How sure are you that it cannot close a broken station?* No tested path does it. In the last round the evaluator ran 4,600 random case histories with 5,987 cases, and none closed while broken or got stuck. That is strong evidence in a simulation, not a proof about real stations.
 2. *What can it still miss?* A fault that starts in the last 5 seconds before closing, because readings arrive every 5 seconds. If the slot fails again within 24 hours, the same case reopens.
 3. *Could the AI close a case?* No. It has no way to do it. The AI can only turn a report into facts and write short, checked texts.
+
+## T6: The engine behind the screens
+
+**What it does.** Joins all the parts into one working system. Each visitor gets their own station. Every action is saved as an event in a list, and the current state is rebuilt from that list.
+
+**Why it is built this way.**
+- On free hosting nothing runs in the background. So whenever a screen asks for news, the server first works out what should have happened since the last time: a hazard, a finished check, an expired booking, a closing.
+- The server owns the clock and takes the readings. A visitor cannot send a time, a reading or a "closed" event. Unknown fields are refused.
+- If two requests arrive together, only one can add the next event. The other looks again and decides afresh, so nothing happens twice.
+- Every text a person types is checked for danger first, before anything can refuse the message.
+
+**Worked example** (real server, 60 times speed). Slot 3's charger is broken. Someone taps "Fixed". The answer is a refusal: "Slot 3: no current, 0 A", and nothing about the case changes. Then the slot is repaired. After 0.6 seconds the check starts by itself. After 3.9 seconds, more than 3 simulated minutes, the case closes by itself.
+
+**What independent testing caught.** All 1,245 tests passed and the reviewer had approved it. Then the evaluator used the real server and found:
+1. **A lost warning.** "There is smoke and fire", typed into an answer the system refused, was thrown away with it. *Now* danger words are recorded even if the rest of the message is refused.
+2. **A late alarm.** After a technician signed off, a slot at 72 °C raised no alarm for 3 minutes. *Now* a hot slot is excused only while it is really cooling, and a technician cannot sign off one that is not.
+
+The builder then found two dead ends by testing that no open case can wait for ever with nobody assigned.
+
+**Questions a judge might ask**
+1. *What if two judges use it at once?* Each has a separate session with a random 128-bit id. Tests check that one cannot see or change the other.
+2. *What if the server restarts?* With a database, nothing is lost: the state is rebuilt from the events. A test restarts it between every step of the demo.
+3. *Can someone fake a closing through the API?* We tried forged events, evidence, times and ids, and all were refused. Someone with direct access to the database could still change it.
