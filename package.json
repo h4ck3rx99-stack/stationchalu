@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "eval": "node eval/cli.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4",
