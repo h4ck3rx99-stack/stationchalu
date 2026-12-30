@@ -37,6 +37,13 @@ export const C0_FLOOR = 0.02;
  */
 export const FAILED_FIX_FACTOR = 0.05;
 
+/**
+ * Our assumption: 1 in 10 answers to a battery swap or reseat check is the
+ * wrong way round. These checks have several steps, and it is easy to pick up
+ * the wrong battery, use the wrong slot or look before charging has started.
+ */
+export const PARTNER_MISTAKE_RATE = 0.1;
+
 /** How common each cause is before we know anything. Adds up to 1. */
 export const PRIORS: Readonly<Record<CauseId, { readonly p: number; readonly reason: string }>> = {
   C0: { p: 0.05, reason: "Our list is not complete." },
@@ -60,6 +67,26 @@ type ElevenNumbers = readonly [
 function row(numbers: ElevenNumbers, reason: string): LikelihoodRow {
   const p = Object.fromEntries(CAUSE_IDS.map((id, i) => [id, numbers[i]])) as Record<CauseId, number>;
   return { reason, p };
+}
+
+/**
+ * Allows for a partner's mistake in a check with two answers. The rows are
+ * written for a check done correctly; this mixes in the opposite answer:
+ * P(answer) = P(correct) x (1 - rate) + P(opposite) x rate.
+ */
+function withMistakes<Id extends string>(
+  block: Readonly<Record<Id, LikelihoodRow>>,
+): Readonly<Record<Id, LikelihoodRow>> {
+  const mixed = (p: number): number => p * (1 - PARTNER_MISTAKE_RATE) + (1 - p) * PARTNER_MISTAKE_RATE;
+  return Object.fromEntries(
+    Object.entries<LikelihoodRow>(block).map(([id, { reason, p }]) => [
+      id,
+      {
+        reason,
+        p: Object.fromEntries(CAUSE_IDS.map((cause) => [cause, mixed(p[cause])])),
+      },
+    ]),
+  ) as Record<Id, LikelihoodRow>;
 }
 
 export const LIKELIHOODS = {
@@ -152,24 +179,25 @@ export const LIKELIHOODS = {
     blank: row([0.2, 0.95, 0.95, 0.15, 0.3, 0.05, 0.15, 0.05, 0.05, 0.05, 0.02],
       "A blank display means no power, or a dead charger."),
   },
-  move_battery_to_good_slot: {
+  // The next three allow for partner mistakes: see PARTNER_MISTAKE_RATE.
+  move_battery_to_good_slot: withMistakes({
     charges: row([0.6, 0.03, 0.03, 0.35, 0.95, 0.93, 0.93, 0.05, 0.15, 0.45, 0.93],
       "The battery works elsewhere, so the fault stays with the slot."),
     does_not_charge: row([0.4, 0.97, 0.97, 0.65, 0.05, 0.07, 0.07, 0.95, 0.85, 0.55, 0.07],
       "The same battery fails in a good slot, so the battery is at fault."),
-  },
-  put_good_battery_in_bad_slot: {
+  }),
+  put_good_battery_in_bad_slot: withMistakes({
     charges: row([0.5, 0.03, 0.03, 0.35, 0.04, 0.2, 0.3, 0.95, 0.94, 0.85, 0.95],
       "The slot can charge a good battery, so the first battery was at fault."),
     does_not_charge: row([0.5, 0.97, 0.97, 0.65, 0.96, 0.8, 0.7, 0.05, 0.06, 0.15, 0.05],
       "The slot fails with any battery: the definition of a failed charger."),
-  },
-  reseat_connector: {
+  }),
+  reseat_connector: withMistakes({
     charges: row([0.15, 0.02, 0.02, 0.15, 0.06, 0.15, 0.8, 0.1, 0.06, 0.1, 0.93],
       "Improving after reseating is a main sign of a loose connector."),
     does_not_charge: row([0.85, 0.98, 0.98, 0.85, 0.94, 0.85, 0.2, 0.9, 0.94, 0.9, 0.07],
       "Reseating fixes most loose connectors, but not a badly worn one."),
-  },
+  }),
   clear_vents: {
     were_blocked: row([0.15, 0.12, 0.12, 0.12, 0.12, 0.8, 0.12, 0.12, 0.12, 0.25, 0.12],
       "Blocked vents are the usual reason for overheating, but some are blocked anyway."),

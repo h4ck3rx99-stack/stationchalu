@@ -59,15 +59,17 @@ describe("hand-worked examples", () => {
   });
 
   it("6. a good battery also fails in the bad slot", () => {
-    // C0 .05x.50=.0250  C1 .12x.97=.1164  C2 .08x.97=.0776  C3 .08x.65=.0520
-    // C4 .17x.96=.1632  C5 .10x.80=.0800  C6 .16x.70=.1120  C7 .08x.05=.0040
-    // C8 .08x.06=.0048  C9 .02x.15=.0030  C10 .06x.05=.0030
-    // total .6410, so C4 = .1632/.6410 = .2546 and C7 = .0040/.6410 = .0062
+    // 1 in 10 of these answers is the wrong way round, so P = .9p + .1(1-p) = .1 + .8p:
+    // C4 .1+.8x.96=.868 and C7 .1+.8x.05=.14, and so on.
+    // C0 .05x.500=.02500  C1 .12x.876=.10512  C2 .08x.876=.07008  C3 .08x.620=.04960
+    // C4 .17x.868=.14756  C5 .10x.740=.07400  C6 .16x.660=.10560  C7 .08x.140=.01120
+    // C8 .08x.148=.01184  C9 .02x.220=.00440  C10 .06x.140=.00840
+    // total .6128, so C4 = .14756/.6128 = .2408 and C7 = .01120/.6128 = .0183
     const ranking = rank({
       ...NOTHING, answers: [answer("put_good_battery_in_bad_slot", "does_not_charge")],
     });
-    expect(p(ranking, "C4")).toBeCloseTo(0.2546, 4);
-    expect(p(ranking, "C7")).toBeCloseTo(0.0062, 4);
+    expect(p(ranking, "C4")).toBeCloseTo(0.2408, 4);
+    expect(p(ranking, "C7")).toBeCloseTo(0.0183, 4);
   });
 
   it("7. everything stale", () => {
@@ -148,10 +150,11 @@ describe("textbook signs", () => {
     const before = rank({ reading, affectedSlots: [3], answers: [] });
     const start = p(before, "C4") / p(before, "C7");
     // Bayes: the ratio is multiplied by P(answer | C4) / P(answer | C7).
-    expect(ratio("move_battery_to_good_slot", "charges")).toBeCloseTo((start * 0.95) / 0.05, 6);
-    expect(ratio("move_battery_to_good_slot", "does_not_charge")).toBeCloseTo((start * 0.05) / 0.95, 6);
-    expect(ratio("put_good_battery_in_bad_slot", "charges")).toBeCloseTo((start * 0.04) / 0.95, 6);
-    expect(ratio("put_good_battery_in_bad_slot", "does_not_charge")).toBeCloseTo((start * 0.96) / 0.05, 6);
+    // With 1 in 10 answers the wrong way round, .95 -> .86, .05 -> .14, .04 -> .132, .96 -> .868.
+    expect(ratio("move_battery_to_good_slot", "charges")).toBeCloseTo((start * 0.86) / 0.14, 6);
+    expect(ratio("move_battery_to_good_slot", "does_not_charge")).toBeCloseTo((start * 0.14) / 0.86, 6);
+    expect(ratio("put_good_battery_in_bad_slot", "charges")).toBeCloseTo((start * 0.132) / 0.86, 6);
+    expect(ratio("put_good_battery_in_bad_slot", "does_not_charge")).toBeCloseTo((start * 0.868) / 0.14, 6);
   });
 });
 
