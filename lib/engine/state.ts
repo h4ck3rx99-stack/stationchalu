@@ -183,6 +183,7 @@ function explain(causes: readonly RankedCause[]): CauseState[] {
 
 /** Plain words for the timeline. Screens may use `type` for their own wording. */
 function describe(event: LogEvent): string {
+  if ("evidence" in event) return "Closed by the verification gate.";
   switch (event.type) {
     case "case_reported": {
       const where = event.affectedSlots.length === 0 ? "the station" : `slot ${event.affectedSlots.join(", ")}`;
@@ -210,8 +211,6 @@ function describe(event: LogEvent): string {
       return event.result.passed ? "All six conditions held for 3 minutes." : "The verification failed.";
     case "case_state_changed":
       return event.reason ?? `${event.from} to ${event.to}.`;
-    case "case_closed":
-      return "Closed by the verification gate.";
     default:
       return event.type;
   }
@@ -239,8 +238,8 @@ async function checklist(world: World, view: CaseView): Promise<ChecklistState |
     };
   }
   if (view.state !== "CLOSED") return null;
-  const closing = view.timeline.findLast((item) => item.accepted && item.event.type === "case_closed")?.event;
-  if (closing?.type !== "case_closed") return null;
+  const closing = world.closings.findLast((each) => each.caseId === view.caseId);
+  if (closing === undefined) return null;
   const { gate, continuousHoldSimMs, requiredHoldSimMs } = closing.evidence;
   return {
     outcome: "passed", conditions: gate.conditions, heldSimMs: continuousHoldSimMs,

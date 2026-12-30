@@ -29,7 +29,7 @@ export function jobs(world: World): readonly Job[] {
         update((job) => job.jobCardId === event.jobCardId, "on_site");
       } else if (event.type === "technician_sign_off") {
         update((job) => job.caseId === event.caseId && job.technicianId === event.technicianId, "done");
-      } else if (event.type === "case_closed" && world.findCase(event.caseId)?.closedAt === event.simTime) {
+      } else if ("evidence" in event && world.closings.some((closing) => closing.seq === event.seq)) {
         update((job) => job.caseId === event.caseId, "cancelled");
       }
     }

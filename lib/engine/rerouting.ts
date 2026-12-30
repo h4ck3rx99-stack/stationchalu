@@ -95,7 +95,7 @@ export function trafficEvents(world: World): NewLogEvent[] {
   const cause = world.openCases.find(disrupts);
   if (cause === undefined) return [];
   // One plan per driver for each disruption: a closing ends one, and a later fault starts the next.
-  const lastClosing = world.events.findLast((event) => event.type === "case_closed")?.seq ?? 0;
+  const lastClosing = world.closings.at(-1)?.seq ?? 0;
   const waiting = drivers.filter(
     (driver) =>
       (plannedAt.get(driver.id) ?? 0) <= lastClosing &&

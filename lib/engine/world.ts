@@ -1,6 +1,6 @@
 import { caseIds, foldCase, type CaseView } from "../../core/case";
 import { rebuildClock } from "../../core/sim";
-import type { JobCard, RankedCause, SimClock, SimTime, StationEvent, StationReading } from "../../core/types";
+import type { CaseClosedEvent, JobCard, RankedCause, SimClock, SimTime, StationEvent, StationReading } from "../../core/types";
 import { coreEvents, type LogEvent, type NewLogEvent } from "./events";
 import { HOME_STATION_ID } from "./scenario";
 import { CachedTelemetry } from "./telemetry";
@@ -92,6 +92,17 @@ export class World {
   /** All cases, oldest first. */
   get cases(): readonly CaseView[] {
     return this.once("cases", () => caseIds(this.core).map((id) => foldCase(this.core, id)));
+  }
+  /**
+   * Every closing that the fold accepted, oldest first, also of cases that were
+   * reopened since. Only a closing carries evidence, and only the gate makes one.
+   */
+  get closings(): readonly CaseClosedEvent[] {
+    return this.once("closings", () =>
+      this.cases
+        .flatMap((view) => view.timeline.flatMap(({ event, accepted }) => (accepted && "evidence" in event ? [event] : [])))
+        .sort((a, b) => a.seq - b.seq),
+    );
   }
   get openCases(): readonly CaseView[] {
     return this.cases.filter((view) => view.state !== "CLOSED");

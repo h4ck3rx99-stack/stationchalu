@@ -185,6 +185,24 @@ describe("rules of a case", () => {
     expect(state.cases.map((each) => each.id)).toEqual(["case-2", "case-1"]);
   });
 
+  it("sends a new technician after reopening, not the one whose visit was cancelled", async () => {
+    const b = await opened();
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    await b.do({ type: "request_technician" });
+    await b.do({ type: "say_fixed" });
+    await b.do({ type: "repair", faultId: "fault-1" });
+    const closed = await b.watch(4 * MINUTE, (each) => theCase(each).state === "CLOSED");
+    expect(closed.jobCards.map((each) => each.status)).toEqual(["cancelled"]);
+
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    const again = await b.do({ type: "request_technician" });
+    expect(again.jobCards.map((each) => each.status)).toEqual(["cancelled", "en_route"]);
+    await b.do({ type: "technician_arrive" });
+    await b.do({ type: "repair", faultId: "fault-2" });
+    expect(theCase(await b.do({ type: "sign_off" })).state).toBe("VERIFYING");
+    expect(theCase(await b.watch(4 * MINUTE)).state).toBe("CLOSED");
+  });
+
   it("a report with no slot is about what the sensors show, or else about the whole station", async () => {
     const b = await opened();
     const state = await b.do({ type: "report", text: "charging nahi ho rahi" });
