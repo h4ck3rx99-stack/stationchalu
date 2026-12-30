@@ -24,5 +24,6 @@ Approved by Aayush before T0. `SPEC.md` holds the exact wording.
 | 13 | `null` means unknown; `"none"` means read with no error | One value for both would make a stale slot look healthy | A separate stale flag |
 | 14 | A state-change event cannot name `CLOSED`; only a gate event with passing evidence can | Found in T0 review: a case could be closed without proof | Rely on runtime checks only |
 | 15 | TypeScript 6 and ESLint 9 | The newest versions do not yet work with the Next.js lint rules | Drop the lint rules |
+| 17 | The builder and evaluator are Claude subagents; the reviewer stays on Gemini | Free OpenCode limits stopped both workers for hours | Wait for resets; pay for OpenAI or OpenCode Go |
 
 LLM provider: decided at T8, at zero cost.

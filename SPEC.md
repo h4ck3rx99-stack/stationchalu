@@ -215,11 +215,12 @@ One task = one branch = one reviewed merge. Do not start a task before its depen
 | Role | Runs on | Does | Must not |
 |---|---|---|---|
 | Lead | Claude Code | Plans, writes briefs, checks reports, merges | Write feature code |
-| Builder | OpenCode | One task at a time | Review its own work |
+| Builder | Claude subagent (Opus for hard tasks, Sonnet for lighter ones) | One task at a time | Review its own work |
 | Reviewer | Antigravity CLI (a different model family) | Reviews every PR against this spec | Edit the code it reviews |
-| Evaluator | OpenCode, separate pane | T10, attack set, tries to break each merge | Share held-out scenarios with the builder |
+| Evaluator | Claude subagent, separate from the builder; the held-out scenarios are written and run only by the OpenCode pane | T10, attack set, tries to break each merge | Share held-out scenarios with the builder |
 
-- Workers are herdr panes, **not** Claude subagents. This saves the Claude limit.
+- The builder and evaluator started as OpenCode herdr panes. Free limits kept stopping them, so on 31 Dec 2026 Aayush moved both to Claude subagents. The reviewer stays a herdr pane on Gemini, so a different model family checks every PR.
+- Claude's local settings deny access to the held-out folder.
 - Each worker uses its own git worktree and touches only the files its brief names.
 - Only the lead changes `core/types.ts` after T0.
 - A brief is at most one page: goal, files allowed, relevant spec sections, tests to pass and report format. Do not paste the whole spec.
