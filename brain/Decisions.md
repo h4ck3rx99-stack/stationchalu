@@ -2,7 +2,7 @@
 | Date | What | Why | Alternatives |
 |---|---|---|---|
 | 2026-12-30 | Next.js on Vercel, Postgres on Neon, PGlite locally | Free tiers cover a demo; same SQL in both places | One long-running server: not needed, see [[Architecture]] |
-| 2026-12-30 | Builder, reviewer and evaluator use different models | One model's blind spots are less likely to pass every check | One model for everything |
+| 2026-12-30 | Builder, reviewer and evaluator use different models | One model's blind spots are less likely to pass every check. Partly replaced by 17: builder and evaluator are now both Claude, the reviewer is still Gemini | One model for everything |
 
 ## Spec changes, 2026-12-30
 Approved by Aayush before T0. `SPEC.md` holds the exact wording.
@@ -21,10 +21,21 @@ Approved by Aayush before T0. `SPEC.md` holds the exact wording.
 | 10 | Held-out scenarios stay outside the repo, denied to the builder, with a published hash | The score means little if the builder can see them | Trust alone |
 | 11 | The reviewer's verdict is a PR comment | One GitHub account cannot approve its own PR | A second account |
 | 12 | Telemetry sits behind one interface | The organisers may supply data; see [[Architecture]] | Call the simulator directly |
+
+## Decisions during the build
+Made by the lead unless a row says otherwise.
+
+| # | What | Why | Alternatives |
+|---|---|---|---|
 | 13 | `null` means unknown; `"none"` means read with no error | One value for both would make a stale slot look healthy | A separate stale flag |
 | 14 | A state-change event cannot name `CLOSED`; only a gate event with passing evidence can | Found in T0 review: a case could be closed without proof | Rely on runtime checks only |
 | 15 | TypeScript 6 and ESLint 9 | The newest versions do not yet work with the Next.js lint rules | Drop the lint rules |
 | 16 | Fire and electric shock are clear hazards too | The original list missed both; adding them only makes the rules stricter | Rely on the "burning smell" and "sparks" entries |
+| 17 | Claude and Antigravity run every worker, in herdr panes; several builders may work at once on independent tasks. The OpenCode evaluator is kept only for held-out scenarios | Free OpenCode limits stopped both workers for hours; Aayush asked for Claude and Antigravity panes on 31 Dec 2026 | Wait for resets; pay for OpenAI or OpenCode Go |
+| 18 | Claude workers commit; the lead pushes and opens PRs | Aayush's settings ask before every push, which would stall an unattended pane | Loosen that setting |
+| 19 | A driver's battery is held for the travel time plus 10 minutes | A flat 10 minutes could run out before the driver arrives | A longer flat time |
+| 20 | No technician for a power cut only when it is at least 50% likely | A weak guess of a power cut should not leave a case with no help | Any time a power cut ranks first |
+| 21 | A battery promised to a driver stays theirs while the station is open, in range and in stock | A promise that can be taken back is not a promise | Replan everyone each time |
 | 22 | One hazard question with a list of seven items, covering the time since the problem started; a partner's report of a hot charger is clear | The old question named four hazards, so a "No" could clear one it never mentioned. The list now covers every trigger. A warm charger seen only by the sensors stays on the C5 path until the critical limit | A separate question per hazard; asking about a hot charger first |
 
 LLM provider: decided at T8, at zero cost.

@@ -15,7 +15,7 @@ StationChalu takes a battery-swapping station from fault report to verified fix.
 ## How to work
 - Work only in your own worktree, on the branch your brief names. Touch only the files it lists.
 - After T0, only the lead edits `core/types.ts`. Need a change? Say so in your report.
-- Small real commits, clear messages (`feat: ...`, `fix: ...`, `test: ...`). Tests pass before each push.
+- Small real commits, clear messages (`feat: ...`, `fix: ...`, `test: ...`). Tests pass before each commit you report. Claude workers do not push; the lead does.
 - Never push to `main`, force-push, merge a PR, skip hooks, or change git config.
 - Do not weaken or delete a test to make it pass.
 - Report what really happened, including failures. Then stop.
