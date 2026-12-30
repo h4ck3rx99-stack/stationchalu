@@ -16,7 +16,7 @@ import {
 } from "../types";
 import { closingBlockers, type ClosingFacts } from "../verify/closing";
 import { slotsToVerify, type VerificationPlan } from "../verify/slots";
-import { ALLOWED_MOVES, causeFromReason } from "./rules";
+import { ALLOWED_MOVES, CANNOT_VERIFY, causeFromReason, repeatProblem } from "./rules";
 
 export interface CaseCheck {
   readonly checkId: CheckId;
@@ -25,6 +25,8 @@ export interface CaseCheck {
   readonly slot: SlotNumber | null;
   /** Null while we wait for the answer. */
   readonly answer: CheckAnswerId | null;
+  /** True if this check had already been asked in the same round. */
+  readonly repeat: boolean;
 }
 
 export interface TimelineItem {
@@ -39,7 +41,7 @@ export interface CaseView {
   readonly sessionId: string;
   readonly stationId: string;
   readonly state: CaseState;
-  /** 1-based diagnosis round; goes up after a failed verification or a reopening. */
+  /** 1-based diagnosis round; goes up after a verification that did not pass, or a reopening. */
   readonly round: number;
   readonly checks: readonly CaseCheck[];
   readonly checksThisRound: number;
@@ -227,7 +229,9 @@ function moveTo(draft: Draft, event: Extract<StationEvent, { type: "case_state_c
     draft.technicianRequested = false;
   }
   if (to === "DIAGNOSING") {
-    if (draft.state === "VERIFYING" && draft.actingCause !== null) draft.failedFixes.push(draft.actingCause);
+    // "Cannot verify" is not a failed fix: nothing was learned about the cause.
+    const failed = draft.state === "VERIFYING" && !event.reason?.startsWith(CANNOT_VERIFY);
+    if (failed && draft.actingCause !== null) draft.failedFixes.push(draft.actingCause);
     if (draft.state !== "REPORTED") draft.round += 1;
     draft.actingCause = null;
   } else {
@@ -274,10 +278,14 @@ function applyCaseEvent(draft: Draft, event: StationEvent, facts: () => ClosingF
       if (event.affectedSlots.length === 0) draft.slotUnknown = true;
       for (const slot of event.affectedSlots) draft.affectedSlots.add(slot);
       return null;
-    case "check_requested":
-      // Counted even in an odd state: the limits must never be too generous.
-      draft.checks.push({ checkId: event.checkId, round: draft.round, slot: null, answer: null });
-      return draft.state === "DIAGNOSING" ? null : `a check was asked while ${draft.state}`;
+    case "check_requested": {
+      const { checkId } = event;
+      const repeat = draft.checks.some((check) => check.checkId === checkId && check.round === draft.round);
+      const problem = repeat ? repeatProblem(checkId, draft.checks) : null;
+      // Counted even when something is wrong: the limits must never be too generous.
+      draft.checks.push({ checkId, round: draft.round, slot: null, answer: null, repeat });
+      return draft.state === "DIAGNOSING" ? problem : `a check was asked while ${draft.state}`;
+    }
     case "check_answered": {
       const index = draft.checks.findLastIndex(
         (check) => check.checkId === event.checkId && check.round === draft.round && check.answer === null,

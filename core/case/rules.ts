@@ -1,4 +1,5 @@
-import { CAUSE_IDS, type CaseState, type CauseId, type NonClosedCaseState, type StationEvent } from "../types";
+import { isSwapCheck } from "../diagnose/confirm";
+import { CAUSE_IDS, type CaseState, type CauseId, type CheckId, type NonClosedCaseState, type StationEvent } from "../types";
 
 /**
  * Every allowed move, from SPEC.md section 5. CLOSED is not a target here:
@@ -19,6 +20,28 @@ export const ALLOWED_MOVES: Readonly<Record<CaseState, readonly NonClosedCaseSta
 type WithoutSeq<T> = T extends unknown ? Omit<T, "seq"> : never;
 /** An event ready to append. The event log assigns `seq`. */
 export type NewEvent = WithoutSeq<StationEvent>;
+
+/**
+ * Why a check may not be asked again in a round it was already asked in, or
+ * null if it may. Only the two battery swaps can be repeated, once each per case.
+ * `check_requested` has no field for a repeat: in the log, a repeat is a second
+ * request for the same check with the same `round`.
+ */
+export function repeatProblem(
+  checkId: CheckId,
+  asked: readonly { readonly checkId: CheckId; readonly repeat: boolean }[],
+): string | null {
+  if (!isSwapCheck(checkId)) return "This check was already asked in this round.";
+  return asked.some((check) => check.checkId === checkId && check.repeat)
+    ? "This check was already repeated once in this case."
+    : null;
+}
+
+/**
+ * Starts the `reason` of a move back to diagnosis when the readings could not
+ * show whether a fix worked. Such a move blames no cause.
+ */
+export const CANNOT_VERIFY = "Cannot verify:";
 
 /**
  * `case_state_changed` has no field for the cause being acted on, so it is
