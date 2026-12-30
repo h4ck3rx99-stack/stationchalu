@@ -9,17 +9,25 @@ export const CASE = "case-1";
 export const SECOND = 1_000;
 export const MINUTE = 60 * SECOND;
 
-/** What the gate gets for one reading time: the reading, one with no values, or nothing at all. */
-export type Loss = "none" | "blank" | "gone";
+/**
+ * What the gate gets for one reading time: the reading, one with no values, one
+ * without the charge and status of any slot, or nothing at all.
+ */
+export type Loss = "none" | "blank" | "no charge" | "gone";
 
-/** Loses one reading in four, half as blanks and half as gaps. The same time is always lost the same way. */
+/** A number from 0 to 1 for a time and a seed, always the same for the same two. */
+export function shareAt(readAt: number, seed: number): number {
+  let t = Math.imul(readAt / SECOND + 1, 0x9e3779b1) ^ Math.imul(seed + 1, 0x85ebca6b);
+  t = Math.imul(t ^ (t >>> 15), 0x2c1b3c6d);
+  t = Math.imul(t ^ (t >>> 12), 0x297a2d39);
+  return ((t ^ (t >>> 15)) >>> 0) / 4294967296;
+}
+
+/** Loses one reading in four, half as blanks and half as gaps. */
 export function quarterLost(seed: number, until = Infinity): (readAt: number) => Loss {
   return (readAt) => {
     if (readAt >= until) return "none";
-    let t = Math.imul(readAt / SECOND + 1, 0x9e3779b1) ^ Math.imul(seed + 1, 0x85ebca6b);
-    t = Math.imul(t ^ (t >>> 15), 0x2c1b3c6d);
-    t = Math.imul(t ^ (t >>> 12), 0x297a2d39);
-    const share = ((t ^ (t >>> 15)) >>> 0) / 4294967296;
+    const share = shareAt(readAt, seed);
     return share < 0.125 ? "blank" : share < 0.25 ? "gone" : "none";
   };
 }
@@ -36,6 +44,13 @@ export function blank(reading: StationReading): StationReading {
   };
 }
 
+function withoutCharge(reading: StationReading): StationReading {
+  return {
+    ...reading,
+    slots: Object.fromEntries(SLOT_NUMBERS.map((slot) => [slot, { ...reading.slots[slot], soc: null, status: null }])) as unknown as StationReading["slots"],
+  };
+}
+
 type Loose<T> = T extends unknown ? Omit<T, "sessionId" | "simTime" | "actor"> : never;
 
 /** A session: an event log plus a clock, driven the way the API will drive it. */
@@ -44,6 +59,8 @@ export class Session {
   now = 0;
   /** Which readings get lost on their way to the gate. */
   loss: (readAt: number) => Loss = () => "none";
+  /** How far back the gate gets readings. It judges the latest 3 minutes, so 4 are usually enough. */
+  lookBack = 4 * MINUTE;
 
   constructor(seed = "seed-a") {
     this.add({ type: "session_started", seed, serverTime: 0, speed: 1 });
@@ -55,6 +72,7 @@ export class Session {
     other.events = [...this.events];
     other.now = this.now;
     other.loss = this.loss;
+    other.lookBack = this.lookBack;
     other.past = new Map(this.past);
     return other;
   }
@@ -146,10 +164,10 @@ export class Session {
   gate(caseId = CASE): TransitionResult {
     // Half a minute from before verification began, so the gate can explain a refusal at once.
     const from = Math.max(0, (this.view(caseId).verifyingSince ?? this.now) - 30 * SECOND);
-    // The gate judges the latest 3 minutes, so 4 are enough however long it has been.
-    const history = this.history(Math.max(from, this.now - 4 * MINUTE)).flatMap((reading) => {
+    const history = this.history(Math.max(from, this.now - this.lookBack)).flatMap((reading) => {
       const loss = this.loss(reading.readAt);
-      return loss === "gone" ? [] : loss === "blank" ? [blank(reading)] : [reading];
+      if (loss === "gone") return [];
+      return [loss === "blank" ? blank(reading) : loss === "no charge" ? withoutCharge(reading) : reading];
     });
     return this.try({ type: "run_gate", history }, caseId);
   }

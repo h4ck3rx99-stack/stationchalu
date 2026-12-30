@@ -83,18 +83,15 @@ export function closeCase({ events, caseId, history, now }: CloseInput): CloseRe
   }
 
   // The readings may show a battery that the log did not know was in a slot.
-  const latest = history.filter((reading) => reading.readAt <= now).reduce<StationReading | null>(
-    (newest, reading) => (newest === null || reading.readAt > newest.readAt ? reading : newest),
-    null,
-  );
+  // A lost reading does not empty a slot, so the newest one that has a status counts.
+  const newestFirst = history.filter((reading) => reading.readAt <= now).sort((a, b) => b.readAt - a.readAt);
   const inLog = view.closing.retiredInSlots;
   const seen = SLOT_NUMBERS.flatMap((slot) => {
-    const reading = latest?.slots[slot];
-    const batteryId = reading?.battery?.id;
-    const present = reading !== undefined && reading.status !== null && batteryId !== undefined;
+    const latest = newestFirst.find((reading) => reading.slots[slot].status !== null);
+    const batteryId = latest?.slots[slot].battery?.id;
     // A slot changed after the reading holds something else by now.
-    const current = latest !== null && latest.readAt >= (view.slotChangedAt[slot] ?? -Infinity);
-    return present && current && view.retiredBatteryIds.includes(batteryId) && !inLog.some((item) => item.slot === slot)
+    const current = latest !== undefined && latest.readAt >= (view.slotChangedAt[slot] ?? -Infinity);
+    return batteryId !== undefined && current && view.retiredBatteryIds.includes(batteryId) && !inLog.some((item) => item.slot === slot)
       ? [{ slot, batteryId }]
       : [];
   });
@@ -113,6 +110,7 @@ export function closeCase({ events, caseId, history, now }: CloseInput): CloseRe
     verifyingSince: view.verifyingSince,
     slotChangedAt: view.slotChangedAt,
     offlineIsTheFault: view.actingCause === "C10",
+    waitingOnPerson: needed.length > 0,
     now,
   });
   const actions = [...needed, ...measured.actions];
