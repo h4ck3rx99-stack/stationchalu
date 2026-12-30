@@ -229,17 +229,8 @@ const caseSteps: Rule = async (world) => {
         if (paused) break;
         const step = await nextStep(world, view);
         if (step.type === "wait") break;
-        if (step.type === "ask" && step.again) {
-          // The state machine refuses the same check twice in a round. This one
-          // repeat is what diagnosis asks for, and it still counts to the limits.
-          world.append([
-            { type: "check_requested", simTime: world.now, sessionId: world.sessionId, actor: "system",
-              caseId: view.caseId, checkId: step.checkId, round: view.round },
-          ]);
-          return true;
-        }
         const body: CommandBody =
-          step.type === "ask" ? { type: "request_check", checkId: step.checkId } : { ...step };
+          step.type === "ask" ? { type: "request_check", checkId: step.checkId, repeat: step.again } : { ...step };
         if (run(world, view, body).ok) return true;
         break;
       }

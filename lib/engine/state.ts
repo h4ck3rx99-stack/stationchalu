@@ -1,5 +1,6 @@
 /** Everything the screens show, in one object. It depends only on the log and on `world.now`. */
 import type { CaseView } from "../../core/case";
+import { CANNOT_VERIFY } from "../../core/case/rules";
 import { buildJobCard } from "../../core/dispatch/buildJobCard";
 import {
   EMERGENCY_NUMBER,
@@ -40,7 +41,7 @@ import { failedFixes, fixCheck, followUp, ifAllowed, ifStillSafe, pendingCheck, 
 import type { LogEvent } from "./events";
 import { faultsInPlace, type FaultInPlace } from "./facts";
 import { actionsForPartner, technicianIsHere, withText, type ShownAction } from "./handling";
-import { conditionStates, factsOnly, failureReason, resultReason, type ConditionState, type Reason } from "./reasons";
+import { cannotVerify, conditionStates, factsOnly, failureReason, resultReason, type ConditionState, type Reason } from "./reasons";
 import { activeJob, jobs, technicians } from "./jobs";
 import { stations, traffic } from "./rerouting";
 import { HOME_STATION_ID } from "./scenario";
@@ -127,7 +128,7 @@ export interface CaseStateView {
   readonly checksDone: readonly CheckRecord[];
   /** Live while verifying, and as it was at closing. */
   readonly checklist: ChecklistState | null;
-  /** Why the last verification failed, or null. */
+  /** Why the last verification did not pass, or null. "Cannot verify" blames no fix. */
   readonly lastFailure: string | null;
   /** The same as a code with values. */
   readonly lastFailureReason: Reason | null;
@@ -248,7 +249,10 @@ function describe(event: LogEvent): string {
     case "hazard_status_changed":
       return event.status === "active" ? `Hazard${event.trigger === null ? "" : `: ${event.trigger}`}.` : "No hazard, says the partner.";
     case "gate_result":
-      return event.result.passed ? "All six conditions held for 3 minutes." : "The verification failed.";
+      if (event.result.passed) return "All six conditions held for 3 minutes.";
+      return Object.values(event.result.conditions).some((each) => each.status === "fail")
+        ? "The verification failed."
+        : "The verification could not be completed.";
     case "case_state_changed":
       return event.reason ?? `${event.from} to ${event.to}.`;
     default:
@@ -336,7 +340,9 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
     checksDone: checksDone(view),
     checklist: await checklist(world, view),
     lastFailure: failed?.reason ? factsOnly(failed.reason) : null,
-    lastFailureReason: failedGate?.type === "gate_result" ? resultReason(failedGate.result) : null,
+    lastFailureReason: failed?.reason?.startsWith(CANNOT_VERIFY)
+      ? cannotVerify(failed.reason)
+      : failedGate?.type === "gate_result" ? resultReason(failedGate.result) : null,
     jobCardId: jobs(world).findLast((job) => job.caseId === view.caseId)?.jobCardId ?? null,
     noTechnicianFree: needsTechnician,
     timeline: timeline(world, view),

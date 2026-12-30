@@ -5,6 +5,7 @@
  * `nextStep`.
  */
 import { causeFromReason, type CaseView } from "../../core/case";
+import { CANNOT_VERIFY } from "../../core/case/rules";
 import {
   confirmInCase,
   isSwapCheck,
@@ -302,7 +303,10 @@ export function fixCheck(causeId: CauseId | null): CheckId | null {
 /** The last verification failed after a fix by the partner, not by a technician. */
 function partnerFixFailed(view: CaseView): boolean {
   const changes = stateChanges(view);
-  const failedAt = changes.findLastIndex((change) => change.from === "VERIFYING" && change.to === "DIAGNOSING");
+  // "Cannot verify" says nothing about the fix, so the partner may go on.
+  const failedAt = changes.findLastIndex(
+    (change) => change.from === "VERIFYING" && change.to === "DIAGNOSING" && !change.reason?.startsWith(CANNOT_VERIFY),
+  );
   return failedAt > 0 && changes[failedAt].seq > episodeStart(view) && changes[failedAt - 1].from === "PARTNER_FIX";
 }
 

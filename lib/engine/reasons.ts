@@ -20,6 +20,10 @@ export const CONDITION_CODES = [
   "good_so_far",
   "no_readings_yet",
   "still_watching",
+  /** Some came, but the newest are missing. */
+  "waiting_for_readings",
+  /** The fault is that the station is offline, and it still is. */
+  "still_offline",
   "readings_incomplete",
   "no_supply",
   "supply_out_of_range",
@@ -82,7 +86,9 @@ export function conditionCode({ id, status, measured, detail }: GateConditionRes
   }
   switch (id) {
     case "readings_fresh":
-      if (text.includes("no fresh readings yet") || text === "No readings yet.") return "no_readings_yet";
+      if (text.includes("still offline")) return "still_offline";
+      if (text.includes("none have come") || text === "No readings yet.") return "no_readings_yet";
+      if (text.startsWith("Waiting for readings")) return "waiting_for_readings";
       return text.includes("watched so far") ? "still_watching" : "readings_incomplete";
     case "supply_voltage_in_range":
       return text.includes("has no supply") ? "no_supply" : "supply_out_of_range";
@@ -136,6 +142,11 @@ const TELLING_ORDER: readonly GateConditionId[] = [
   "soc_rising",
   "readings_fresh",
 ];
+
+/** The gate ran out of time without enough readings to tell whether the fix worked. */
+export function cannotVerify(message: string): Reason {
+  return { code: "cannot_verify", conditionId: "readings_fresh", slot: null, measured: null, unit: null, message };
+}
 
 /** The most telling failure of a gate result from the log. */
 export function resultReason({ conditions }: GateResult): Reason | null {
