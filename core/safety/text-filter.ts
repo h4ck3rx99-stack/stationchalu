@@ -1,7 +1,7 @@
 import { hasInstruction } from "./instructions";
 import { scanNeverAllowed, type NeverAllowedReason } from "./never-allowed";
 import { normaliseText } from "./normalise";
-import { isStatementOfFact } from "./statement";
+import { isStatementOfFact, saysHazardIsOver } from "./statement";
 
 export const MAX_LLM_TEXT_LENGTH = 200;
 export const MAX_SUMMARY_LENGTH = 1500;
@@ -199,6 +199,9 @@ export function filterSummary(text: string): FilterResult {
   const problem = commonProblem(text, MAX_SUMMARY_LENGTH);
   if (problem) {
     return reject(problem);
+  }
+  if (saysHazardIsOver(text)) {
+    return reject("safety_claim");
   }
   return isStatementOfFact(text) ? ACCEPT : reject("not_a_fact");
 }
