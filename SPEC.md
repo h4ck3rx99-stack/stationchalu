@@ -99,7 +99,7 @@ Each check stores: Hindi and English text, a simple picture, expected answers, s
 Opening a charger or battery. Touching wiring. Resetting a breaker. Bypassing a fuse or lock. Using water. Handling a hot, swollen, leaking or wet battery.
 
 ### Hazard path
-Trigger on smoke, burning smell, sparks, swelling, leaking, water, battery temperature over the limit, or charger temperature over its own critical limit (set well above the C5 overheating range), from **either** the report or the readings.
+Trigger on fire, electric shock, smoke, burning smell, sparks, swelling, leaking, water, battery temperature over the limit, or charger temperature over its own critical limit (set well above the C5 overheating range), from **either** the report or the readings.
 Then: stop all checks at once, tell the partner to move people away and not touch anything, show emergency number 112, block the station, send an urgent technician, and reroute drivers. A hazard case also needs technician sign-off before the gate can run.
 
 Hazard words are matched by code, in Hindi, Hinglish and English, before any LLM call.
