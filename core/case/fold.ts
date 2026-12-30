@@ -47,6 +47,8 @@ export interface CaseView {
   readonly checksThisRound: number;
   readonly checksThisCase: number;
   readonly hazardStatus: HazardStatus;
+  /** True once the case has had a hazard, also after sign-off and after reopening. */
+  readonly hadHazard: boolean;
   /** Deadline of the open hazard question, or null. */
   readonly hazardDeadline: SimTime | null;
   /** The cause now being acted on or verified. */
@@ -90,6 +92,7 @@ interface Draft {
   round: number;
   checks: CaseCheck[];
   hazardStatus: HazardStatus;
+  hadHazard: boolean;
   hazardBeforeQuestion: HazardStatus;
   hazardDeadline: SimTime | null;
   actingCause: CauseId | null;
@@ -197,6 +200,7 @@ function applyStationEvent(draft: Draft, event: StationEvent): void {
 function enterHazard(draft: Draft): void {
   draft.state = "HAZARD";
   draft.hazardStatus = "active";
+  draft.hadHazard = true;
   draft.hazardDeadline = null;
   draft.verifyingSince = null;
 }
@@ -352,6 +356,7 @@ function newDraft(caseId: string, stationId: string): Draft {
     round: 1,
     checks: [],
     hazardStatus: "none",
+    hadHazard: false,
     hazardBeforeQuestion: "none",
     hazardDeadline: null,
     actingCause: null,
@@ -422,6 +427,7 @@ export function foldCase(events: readonly StationEvent[], caseId?: string): Case
     checksThisRound: draft.checks.filter((check) => check.round === draft.round).length,
     checksThisCase: draft.checks.length,
     hazardStatus: draft.hazardStatus,
+    hadHazard: draft.hadHazard,
     hazardDeadline: draft.hazardDeadline,
     actingCause: draft.actingCause,
     failedFixes: draft.failedFixes,

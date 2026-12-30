@@ -135,9 +135,32 @@ All three are permanent tests that must never be removed. The lesson: people who
 2. *What can it still miss?* A fault that starts in the last 5 seconds before closing, because readings arrive every 5 seconds. If the slot fails again within 24 hours, the same case reopens.
 3. *Could the AI close a case?* No. It has no way to do it. The AI can only turn a report into facts and write short, checked texts.
 
+## T6: The engine behind the screens
+
+**What it does.** Joins all the parts into one working system. Each visitor gets their own station. Every action is saved as an event in a list, and the current state is rebuilt from that list.
+
+**Why it is built this way.**
+- On free hosting nothing runs in the background. So whenever a screen asks for news, the server first works out what should have happened since the last time: a hazard, a finished check, an expired booking, a closing.
+- The server owns the clock and takes the readings. A visitor cannot send a time, a reading or a "closed" event. Unknown fields are refused.
+- If two requests arrive together, only one can add the next event. The other looks again and decides afresh, so nothing happens twice.
+- Every text a person types is checked for danger first, before anything can refuse the message.
+
+**Worked example** (real server, 60 times speed). Slot 3's charger is broken. Someone taps "Fixed". The answer is a refusal: "Slot 3: no current, 0 A", and nothing about the case changes. Then the slot is repaired. After 0.6 seconds the check starts by itself. After 3.9 seconds, more than 3 simulated minutes, the case closes by itself.
+
+**What independent testing caught.** All 1,245 tests passed and the reviewer had approved it. Then the evaluator used the real server and found:
+1. **A lost warning.** "There is smoke and fire", typed into an answer the system refused, was thrown away with it. *Now* danger words are recorded even if the rest of the message is refused.
+2. **A late alarm.** After a technician signed off, a slot at 72 °C raised no alarm for 3 minutes. *Now* a hot slot is excused only while it is really cooling, and a technician cannot sign off one that is not.
+
+The builder then found two dead ends by testing that no open case can wait for ever with nobody assigned.
+
+**Questions a judge might ask**
+1. *What if two judges use it at once?* Each has a separate session with a random 128-bit id. Tests check that one cannot see or change the other.
+2. *What if the server restarts?* With a database, nothing is lost: the state is rebuilt from the events. A test restarts it between every step of the demo.
+3. *Can someone fake a closing through the API?* We tried forged events, evidence, times and ids, and all were refused. Someone with direct access to the database could still change it.
+
 ## T10: Does it really work?
 
-**What it does.** Runs 300 simulated station problems through the real code and compares the result with simpler ways of working. A separate AI model wrote the problems from the spec, without access to the diagnosis code. We made a fingerprint (hash) of its file public before the first score, so nobody could change the exam afterwards.
+**What it does.** Runs 300 simulated station problems through the core logic (not the website) and compares the result with simpler ways of working. A separate AI model wrote the problems from the spec, without access to the diagnosis code. We made a fingerprint (hash) of its file public before the first score, so nobody could change the exam afterwards.
 
 **Results, first and only scored run.**
 
@@ -146,15 +169,17 @@ All three are permanent tests that must never be removed. The lesson: people who
 | Closed a station that was still broken | **0 of 300** | 18 of 300, trusting the "Fixed" tap |
 | Named the right cause first | 71.3% | 73.5%, same ranking with questions in a fixed order |
 | Questions in the first round | **1.6** | 2.6, fixed order |
-| Sent a technician who was not needed | **34%** | 100%, always sending one |
-| Drivers sent to a station that could not serve them | **0 of 1,198** | 938 of 1,198, nearest station |
+| Sent a technician when none was needed (113 such cases) | **34%** | 100%, always sending one |
+| Drivers who got a battery | **690 of 1,198** | 260 of 1,198, nearest station |
+| Drivers sent to a station that could not serve them | **0** | 938, nearest station |
+| Drivers told that nobody can serve them | 508 of 1,198 | the simple way never says so |
 | Repaired but never closed | 0 of 300 | no comparison |
 
-**What this says.** The closing gate did its job. Diagnosis is **not more accurate** than asking the same questions in a fixed order. It gets about the same answer with roughly a third fewer questions. Drivers travel further than to the nearest station, about 2.7 km, because the nearest one usually could not help them.
+**What this says.** The closing gate did its job. Diagnosis is **not more accurate** than asking the same questions in a fixed order. It gets about the same answer with roughly a third fewer questions. Drivers who were served drove 2.7 km on average, 2.3 km more than to the nearest station, because the nearest one usually could not help them. In 42% of cases no station could help, and the system said so.
 
-**Where it is weak.** For faults that are not on our list, it names the cause group correctly only 20% of the time. With missing readings, 54%. With two faults at once it nearly always sends a technician, needed or not.
+**Where it is weak.** For faults that are not on our list, it ranks the right answer first only 20% of the time. With missing readings it is 54%, against 67% for the fixed order. With two faults at once it sent a technician in 22 of the 23 cases that needed none.
 
 **Questions a judge might ask**
-1. *Is 0 of 300 proof?* No. With 300 cases, the true rate could still be up to about 1.3%, and some of the 300 are near copies, so really a bit more. And it is a simulation.
+1. *Is 0 of 300 proof?* No. With 300 separate cases, the true rate could still be up to about 1.3%. Some of the 300 are near copies, so the real limit could be well above that; we have not counted it. And it is a simulation.
 2. *Who wrote the test?* A Gemini session wrote the scenarios. Claude wrote the diagnosis and is blocked from the scenario folder. It all ran on one computer, so this is a careful separation, not proof.
-3. *Why show weak results?* Because the gate is what makes the system safe, not a perfect diagnosis. A wrong guess costs time. It cannot close a broken station.
+3. *Why show weak results?* Because the gate is what makes the system safe, not a perfect diagnosis. A wrong guess costs time. In these 300 cases it never closed a broken station.
