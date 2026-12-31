@@ -1,7 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const host = "127.0.0.1";
-const port = 3100;
+/** Set E2E_PORT if another server holds this port: one that is already there is reused, whatever it serves. */
+const port = Number(process.env.E2E_PORT ?? 3100);
 
 export default defineConfig({
   testDir: "./tests/e2e",

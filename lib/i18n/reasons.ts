@@ -94,6 +94,7 @@ export const REASONS: Readonly<Record<string, Wording>> = {
   bad_answer: { hi: "कृपया दिए गए जवाबों में से एक चुनें।", en: "Please choose one of the answers shown." },
   no_case: { hi: "अभी कोई खुली शिकायत नहीं है।", en: "There is no open case right now." },
   hazard_open: HAZARD_FIRST,
+  too_soon: { hi: "कृपया पूरी सूची पढ़कर जवाब दीजिए।", en: "Please read the whole list, then answer." },
   not_asked: { hi: "अभी यह सवाल नहीं पूछा गया है।", en: "This question is not open any more." },
   slot_needed: { hi: "पहले स्लॉट चुनिए।", en: "Choose a slot for this fault." },
   no_battery: (f) => ({ hi: `${inSlot(f).hi} कोई बैटरी नहीं है।`, en: "There is no battery in that slot." }),

@@ -58,6 +58,13 @@ export type EngineCommand =
       readonly fromSlot: SlotNumber | null;
     };
 
+/**
+ * Our assumption: nobody reads the danger question and its list in less real
+ * time than this. A quicker "no" is a stray tap, such as the second half of a
+ * double tap on the button that was there before.
+ */
+export const MIN_READING_MS = 1_500;
+
 export type EngineCommandType = EngineCommand["type"];
 
 export interface Refusal {
@@ -141,10 +148,20 @@ async function answerCheck(world: World, command: Extract<EngineCommand, { type:
   return { ...done, caseId: view.caseId };
 }
 
+/** Real milliseconds since the open danger question was asked. The clock keeps its speed while it is open. */
+function realTimeSinceAsked(world: World, view: CaseView): number {
+  const asked = view.timeline.findLast(({ event, accepted }) => accepted && event.type === "hazard_question_asked")?.event;
+  return asked === undefined ? Infinity : (world.now - asked.simTime) / world.clock.speed;
+}
+
 function answerHazard(world: World, command: Extract<EngineCommand, { type: "answer_hazard_question" }>): Outcome {
   const view = pickCase(world, command.caseId, (each) => each.hazardStatus === "asking");
   if (view === undefined) return noCase;
   if (view.hazardStatus !== "asking") return refuse("not_asked", "No hazard question is open.");
+  // Only "no" clears a danger, so only "no" has to wait. Every other answer is the safe direction.
+  if (command.answer === "no" && realTimeSinceAsked(world, view) < MIN_READING_MS) {
+    return refuse("too_soon", "This answer came before the question could be read. Please read the whole list first.");
+  }
   const item = HAZARD_ITEMS.find((each) => each.id === command.answer);
   if (item === undefined) {
     return fromTransition(run(world, view, { type: "answer_hazard_question", answer: command.answer as HazardAnswer }));
