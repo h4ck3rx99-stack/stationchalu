@@ -75,6 +75,25 @@ export function stillShows({ code, conditionId, slot }: Reason, readings: Statio
   }
 }
 
+/** True when no value at all arrives. The server turns readings that are too old into null. */
+export function isSilent({ supplyVoltage, supplyPresent, networkUp, slots }: StationReading): boolean {
+  return [supplyVoltage, supplyPresent, networkUp].every((value) => value === null) &&
+    Object.values(slots).every((slot) => [slot.status, slot.current, slot.voltage, slot.soc, slot.errorCode, slot.batteryTemp, slot.chargerTemp].every((value) => value === null));
+}
+
+/** True only while the newest fresh reading itself shows a fault. A value that is missing shows nothing. */
+export function showsFault(readings: StationReading): boolean {
+  const { supplyPresent, supplyVoltage: volts, slots } = readings;
+  if (supplyPresent === false || (volts !== null && (volts < THRESHOLDS.supplyVoltageMinV || volts > THRESHOLDS.supplyVoltageMaxV))) return true;
+  return Object.values(slots).some(({ status, errorCode, batteryTemp, chargerTemp, current, soc }) =>
+    status === "fault" ||
+    (errorCode !== null && errorCode !== NO_ERROR_CODE) ||
+    (batteryTemp ?? 0) > THRESHOLDS.batteryNormalMaxTempC ||
+    (chargerTemp ?? 0) > THRESHOLDS.chargerNormalMaxTempC ||
+    // Meant to charge, with room for it, and does not.
+    (status === "charging" && current !== null && current <= THRESHOLDS.minChargingCurrentA && soc !== null && soc < SOC_FULL_PERCENT));
+}
+
 /** True when diagnosis has seen the current come and go. It looks at every reading, the screen only at some. */
 export function flickers(view: CaseStateView): boolean {
   return view.ranking.some((cause) => cause.evidence.some((item) => item.summary.includes("drops in and out")));

@@ -4,7 +4,7 @@ import { NOT_SURE_ANSWER, type CheckDefinition } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
 import type { Command, Refused, Sent } from "../lib/client/store";
 import { INSTANT } from "../lib/client/taps";
-import { answerCheck, answerDanger, clockText, currentCase, momentKey, phoneScreen } from "../lib/client/view";
+import { answerCheck, answerDanger, clockText, currentCase, momentKey, phoneScreen, type PhoneScreen } from "../lib/client/view";
 import { PHONE, QUICK_REPORTS } from "../lib/i18n/phone";
 import { reasonWords, replyWords, type Lang, type Words } from "../lib/i18n/reasons";
 import { useNow } from "./hooks";
@@ -56,7 +56,8 @@ function News({ refused, notice, lang }: { refused: Refused | null; notice: Word
   if (refused === null) return null;
   return (
     <p className="flex items-center gap-1.5 rounded-md bg-brick-tint px-2 py-1 font-semibold leading-tight text-brick">
-      <CrossIcon className="size-5 shrink-0" />{reasonWords(refused.reason)[lang]}
+      <CrossIcon className="size-5 shrink-0" />
+      <span><span className="figures">{clockText(refused.at)}</span>: {reasonWords(refused.reason)[lang]}</span>
     </p>
   );
 }
@@ -99,7 +100,7 @@ function Refusal({ refused, lang, onClose }: { refused: Refused; lang: Lang; onC
     <div role="alertdialog" aria-labelledby="refusal-title" aria-describedby="refusal-why" data-testid="refusal"
       className="absolute inset-0 z-10 flex flex-col gap-2.5 overflow-y-auto border-[6px] border-brick bg-brick-tint p-3.5">
       <h3 id="refusal-title" className="flex items-center gap-2 text-[30px] font-extrabold leading-tight text-brick">
-        <CrossIcon className="size-9 shrink-0" />{PHONE.notFixed[lang]}
+        <CrossIcon className="size-9 shrink-0" />{PHONE[refused.past ? "wasNotFixed" : "notFixed"][lang]}
       </h3>
       {typeof reason.measured === "number" && isMeterUnit(reason.unit) && (
         <div className="flex items-center gap-3">
@@ -135,6 +136,8 @@ function Verifying({ view, lang, news }: { view: CaseStateView; lang: Lang; news
     </Message>
   );
 }
+
+const isDangerScreen = (screen: PhoneScreen): boolean => screen === "hazard_question" || screen === "hazard";
 
 export function PhonePanel({ state, view, refused: latest, clockOffset, offline, send }: Props) {
   const [lang, setLang] = useState<Lang>("hi");
@@ -174,8 +177,12 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
 
   const job = state.jobCards.find((card) => card.id === view?.jobCardId);
   const onSite = job?.status === "on_site";
+  const called = onSite || job?.status === "en_route" || job?.status === "assigned";
+  /** Only what is known of the technician: called, there, or not to be had. */
+  const technician: Words = onSite ? PHONE.technicianHere : called ? (isDangerScreen(screen) ? PHONE.technicianSent : PHONE.technicianComing)
+    : view?.noTechnicianFree ? PHONE.technicianNone : PHONE.technicianNeeded;
   const check = screen === "check" ? view?.currentCheck : screen === "fix" ? view?.partnerFix : null;
-  const isDanger = screen === "hazard_question" || screen === "hazard";
+  const isDanger = isDangerScreen(screen);
   const canSayFixed = ["check", "fix", "please_wait", "waiting_power", "technician"].includes(screen);
 
   // The big refusal also stays long enough to be read.
@@ -183,7 +190,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const overlay = readable && latest.id !== readId && !isDanger ? latest : null;
   /** What can be tapped now, by meaning. Any change makes the phone wait a moment (lib/client/taps.ts). */
   const offer = [
-    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.round, view?.checksThisCase, overlay?.id,
+    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.round, view?.checksThisCase, overlay?.id, called,
   ].join(" ");
 
   const dismissed = refused !== null && refused.id === readId ? refused : null;
@@ -194,13 +201,13 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
       : screen === "waiting_power" ? { title: PHONE.waitingPower, why: PHONE.waitingPowerWhy }
         : screen === "closed" ? { title: PHONE.closed, why: PHONE.closedWhy }
           : screen !== "technician" ? null
-            : view?.noTechnicianFree ? { title: PHONE.technicianNone, why: PHONE.technicianNoneWhy }
-              : { title: onSite ? PHONE.technicianHere : PHONE.technicianComing, why: PHONE.technicianWhy };
+            : !called && view?.noTechnicianFree ? { title: technician, why: PHONE.technicianNoneWhy }
+              : { title: technician, why: PHONE.technicianWhy };
 
   const speech =
     screen === "hazard_question" ? hazardQuestionSpeech(lang)
       : screen === "hazard" ? state.hazardTexts.message[lang]
-        : overlay !== null ? `${PHONE.notFixed[lang]}। ${reasonWords(overlay.reason)[lang]} ${PHONE.notFixedWhy[lang]}`
+        : overlay !== null ? `${PHONE[overlay.past ? "wasNotFixed" : "notFixed"][lang]}। ${reasonWords(overlay.reason)[lang]} ${PHONE.notFixedWhy[lang]}`
           : check && view ? checkSpeech(check, view, lang)
             : screen === "verifying" ? `${view?.checklist?.actions[0]?.text[lang] ?? PHONE.checking[lang]} ${PHONE.checkingWhy[lang]}`
               : message !== null ? `${message.title[lang]} ${message.why[lang]}`
@@ -222,7 +229,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
             clockOffset={clockOffset} notice={told?.refused ? notice : null} onAnswer={(answer) => void act(answerDanger(view, answer))} />
         ) : (
           <div data-scrolls="" className="relative min-h-0 flex-1 overflow-y-auto p-3" tabIndex={0} aria-live="polite" role="region" aria-label={PHONE.title[lang]}>
-            {screen === "hazard" && <HazardScreen texts={state.hazardTexts} lang={lang} sent={view?.noTechnicianFree !== true} />}
+            {screen === "hazard" && <HazardScreen texts={state.hazardTexts} lang={lang} technician={technician} />}
             {screen === "home" && (
               <div className="flex flex-col gap-2.5">
                 <p className="text-lg text-ink-soft">{FALLBACK_GREETINGS[0][lang]}</p>
@@ -233,11 +240,6 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
                 <p className="text-ink-soft">{PHONE.tapOrWrite[lang]}</p>
               {news}
               </div>
-            )}
-            {!isDanger && said !== null && said.caseId === caseId && screen !== "home" && screen !== "closed" && (
-              <p className="mb-2.5 ml-8 rounded-lg rounded-br-none bg-steel px-3 py-1.5 leading-snug">
-                <span className="sr-only">{PHONE.youSaid[lang]}: </span>{said.text}
-              </p>
             )}
             {check && view && (
               <Check check={check} view={view} lang={lang} isFix={screen === "fix"} news={news}
@@ -252,15 +254,22 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
                 {news}
               </Message>
           )}
+            {/* Below the answers, so that it never pushes one out of sight. */}
+            {!isDanger && said !== null && said.caseId === caseId && screen !== "home" && screen !== "closed" && (
+              <p className="mt-3 ml-8 rounded-lg rounded-br-none bg-steel px-3 py-1.5 leading-snug">
+                <span className="sr-only">{PHONE.youSaid[lang]}: </span>{said.text}
+              </p>
+            )}
         </div>
         )}
 
         {!isDanger && (
           <div className="space-y-1.5 border-t-2 border-steel p-2">
             {canSayFixed && (
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid auto-cols-fr grid-flow-col gap-1.5">
                 <Button kind={check ? "plain" : "act"} className="min-h-12 px-2 text-lg" onClick={() => act({ type: "say_fixed", caseId })}><CheckIcon />{PHONE.fixed[lang]}</Button>
-                <Button className="min-h-12 px-1 text-base" onClick={() => act({ type: "request_technician", caseId }, PHONE.technicianAsked)}>{PHONE.callTechnician[lang]}</Button>
+                {/* One who is on the way cannot be called again. */}
+                {!called && <Button className="min-h-12 px-1 text-base" onClick={() => act({ type: "request_technician", caseId }, PHONE.technicianAsked)}>{PHONE.callTechnician[lang]}</Button>}
               </div>
             )}
             <form className="flex gap-1.5" onSubmit={(event) => { event.preventDefault(); void report(text); }}>
