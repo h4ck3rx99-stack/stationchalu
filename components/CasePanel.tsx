@@ -4,6 +4,7 @@ import type { AppState, CaseStateView, CauseState, ConditionState, EvidenceState
 import type { Refused } from "../lib/client/store";
 import { clockText } from "../lib/client/view";
 import { CASE_TITLES, CAUSE_NAMES, CONDITION_NAMES, CONDITION_NEEDS, CONFIRMATION_LABELS, PART_NAMES, friendly } from "../lib/i18n/names";
+import { driverWords } from "../lib/i18n/drivers";
 import { reasonWords, wordsFor } from "../lib/i18n/reasons";
 import { CheckIcon, CrossIcon, DownIcon, QuestionIcon, RiderIcon, SameIcon, UpIcon, WaitIcon, WarningIcon, WrenchIcon } from "./icons";
 
@@ -136,13 +137,14 @@ function Response({ state, view }: { state: AppState; view: CaseStateView }) {
           <span><strong>{technician?.name ?? "Technician"}</strong> {status}{part === null || part === "none" || job.status === "cancelled" ? "" : `, with ${PART_NAMES[part]}`}</span></p>
       )}
       {view.noTechnicianFree && <p className="flex items-center gap-1.5 font-bold text-brick"><WarningIcon className="size-4 shrink-0" />No technician is free. Operations must act.</p>}
-      {moved.map(({ driver, status: way, plan }) => (
-        <p key={driver.id} className="flex items-center gap-1.5"><RiderIcon className="size-4 shrink-0" />
-          <span><strong>{driver.displayName}</strong>{" "}
-            {plan?.status === "assigned"
-              ? `${way === "expired" ? "had a battery held at" : "sent to"} ${state.stations.find((each) => each.id === plan.stationId)?.name ?? "another station"}, ${plan.distanceKm.toFixed(1)} km`
-              : "cannot be served. Operations has been told."}</span></p>
-      ))}
+      {moved.map((each) => {
+        const { title } = driverWords(each, (id) => state.stations.find((station) => station.id === id)?.name ?? "another station");
+        const sent = each.status === "rerouted" && each.plan?.status === "assigned" ? each.plan : null;
+        return (
+          <p key={each.driver.id} className="flex items-center gap-1.5"><RiderIcon className="size-4 shrink-0" />
+            <span><strong>{each.driver.displayName}</strong>{sent === null ? ": " : " "}{title.en}{sent === null ? "" : `, ${sent.distanceKm.toFixed(1)} km`}</span></p>
+        );
+      })}
     </section>
   );
 }

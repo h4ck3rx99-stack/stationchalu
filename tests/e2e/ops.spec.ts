@@ -59,6 +59,8 @@ test("a full technician visit at 360 x 640, with a hot battery: refused while ho
 
   // Repaired on the station screen. Once the battery cools, the same button works.
   await button(page, "Repair: Battery overheating").click();
+  // Cooling and the 3 minutes of proof take a while, so let the rest of the visit go faster.
+  await page.getByRole("combobox", { name: "Clock speed" }).selectOption("30");
   await expect(async () => {
     if (await card.getByTestId("job-held").count() > 0) return;
     await card.getByRole("textbox", { name: "Note (optional)" }).fill("Battery replaced and tested");
@@ -121,9 +123,9 @@ test("a driver whom nobody can serve is shown with the reason, in the list and o
   const ops = await also(page, "/operations", LAPTOP);
   const line = ops.getByTestId("driver-sim-driver-a");
   await expect(line).toHaveAttribute("data-status", "unserved", { timeout: 60_000 });
-  await expect(line).toContainText("cannot be served");
-  await expect(line).toContainText("ran out 2 times");
-  await expect(line).toContainText("please call");
+  await expect(line).toContainText("2 reservations ran out");
+  await expect(line).not.toContainText("closed");
+  await expect(line).toContainText("Operations must call this driver.");
   await expect(ops.getByTestId("map-sim-driver-a")).toHaveAttribute("data-status", "unserved");
   await expect(ops.getByTestId("map-sim-driver-a")).toContainText("not served");
   await expect(ops.getByTestId("line-sim-driver-a")).toHaveCount(0);
@@ -150,4 +152,80 @@ test("the links lead through all screens in one session, also on a phone", async
   expect(map?.height).toBeGreaterThan(300);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
+});
+
+test("while something is left to do, the job card points to it and never says there is nothing", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page);
+  await breakSlot(page, "Station offline only", null);
+  await page.request.post("/api/command", { data: { type: "report", text: "station theek nahi hai" } });
+  await page.request.post("/api/command", { data: { type: "request_technician" } });
+  const card = await also(page, "/technician", PHONE);
+  await button(card, "English").click();
+  await settled(card);
+  await button(card, "I have arrived").click();
+  await expect(job(card)).toHaveAttribute("data-status", "on_site");
+  await button(page, "Repair: Station offline only").click();
+
+  // Slot 8 holds a full battery, which can never prove that the slot charges.
+  await expect(card.getByTestId("job-todo")).toContainText("The battery in slot 8 is full", { timeout: 15_000 });
+  await expect(card.getByTestId("job-hint")).toHaveText("First do the step above. The readings are checked after that.");
+  await expect(job(card)).not.toContainText("Nothing for you to do");
+  await expect(job(card)).toContainText("In this demo, the battery is swapped on the Station screen.");
+  await expect(card.getByRole("link", { name: "Open the Station screen" })).toHaveAttribute("href", "/");
+  // The lower box leaves most of a small phone to the card.
+  const box = await card.getByTestId("job-hint").locator("xpath=../..").boundingBox();
+  expect(box?.height).toBeLessThan(100);
+  await expectNoSidewaysScroll(card);
+  await expectAccessible(card);
+
+  await page.getByRole("combobox", { name: "Slot for the battery" }).selectOption("8");
+  await button(page, "Place").click();
+  await expect(card.getByTestId("job-todo")).toHaveCount(0, { timeout: 10_000 });
+  await expect(card.getByTestId("job-hint")).toHaveText("The readings are being checked. Nothing for you to do.");
+  await expect(card.getByTestId("job-held")).not.toHaveText("0:00", { timeout: 10_000 });
+});
+
+test("after a note about a danger, signing off asks once more, with Not yet first", async ({ page }) => {
+  await open(page);
+  await breakSlot(page);
+  await expectScreen(page, "check");
+  await page.request.post("/api/command", { data: { type: "request_technician" } });
+  const card = await also(page, "/technician", PHONE);
+  await button(card, "English").click();
+  await settled(card);
+  await button(card, "I have arrived").click();
+  await expect(job(card)).toHaveAttribute("data-status", "on_site");
+  await settled(card);
+  const note = card.getByRole("textbox", { name: "Note (optional)" });
+  await note.fill("There is smoke coming out");
+  await button(card, "Sign off and start the check").click();
+  await expect(card.getByTestId("job-hint")).toContainText("The note describes a danger");
+  await expect(job(card)).toContainText("Danger: make the place safe first");
+
+  // Clearing the note is not enough, and a double tap says nothing by itself.
+  const sent = commandsOf(card);
+  await note.fill("");
+  await settled(card);
+  const signOff = await button(card, "Sign off and start the check").boundingBox();
+  if (signOff === null) throw new Error("no button");
+  for (let i = 0; i < 2; i += 1) {
+    await card.mouse.click(signOff.x + signOff.width / 2, signOff.y + signOff.height / 2);
+    await card.waitForTimeout(300);
+  }
+  await expect(card.getByTestId("job-hint")).toHaveText("You wrote about a danger. Is the place safe now?");
+  expect(sent).toEqual([]);
+  const choices = await job(card).getByRole("button").allTextContents();
+  expect(choices).toEqual(["Not yet", "Yes, it is safe"]);
+  await expectAccessible(card);
+
+  await button(card, "Not yet").click();
+  await expect(note).toBeVisible();
+  expect(sent).toEqual([]);
+  await settled(card);
+  await button(card, "Sign off and start the check").click();
+  await settled(card);
+  await button(card, "Yes, it is safe").click();
+  await expect.poll(() => sent.map((each) => each.type)).toEqual(["sign_off"]);
+  await expect(job(card)).toHaveAttribute("data-status", "done");
 });

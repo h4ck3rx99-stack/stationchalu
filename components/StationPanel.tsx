@@ -83,7 +83,7 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
             </p>
           </div>
           {task.command !== null && !done && (
-            <Button kind="act" className="min-h-11 px-4" onClick={async () => { if (await run(task.command ?? { type: "" })) setDoneKey(task.key); }}>Do it</Button>
+            <Button kind="act" className="min-h-11 px-4" onClick={async () => { if ((await run(task.command ?? { type: "" }))?.ok) setDoneKey(task.key); }}>Do it</Button>
           )}
           {done && <span className="flex items-center gap-1 font-bold text-leaf"><CheckIcon />Done</span>}
         </div>

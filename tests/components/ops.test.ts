@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CAUSE_IDS, CHECK_IDS, PART_IDS, UNSERVED_REASONS } from "../../core/types";
+import { CAUSE_IDS, CHECK_IDS, PART_IDS } from "../../core/types";
 import { CHECKS } from "../../core/safety";
 import { roadDistanceKm, ROAD_DISTANCE_FACTOR } from "../../core/geo";
 import type { Db } from "../../lib/db";
 import { checkLines, downtime, isDanger, jobsToShow, mapFrame, mapKm, openCases } from "../../lib/client/ops";
-import { ANSWERS, CHECKS_DONE, JOB, OUTCOMES, PARTS, UNSERVED, causeWords } from "../../lib/i18n/jobs";
+import { ANSWERS, CHECKS_DONE, JOB, OUTCOMES, PARTS, causeWords } from "../../lib/i18n/jobs";
 import { Browser, MINUTE, SECOND, later, startServer, stopServer, theCase } from "../api/helpers";
 
 let db: Db;
@@ -16,7 +16,7 @@ afterAll(() => stopServer(db));
 describe("words", () => {
   const all = [
     ...CAUSE_IDS.map((id) => [id, causeWords(id)] as const), ...PART_IDS.map((id) => [id, PARTS[id]] as const),
-    ...CHECK_IDS.map((id) => [id, CHECKS_DONE[id]] as const), ...UNSERVED_REASONS.map((id) => [id, UNSERVED[id]] as const),
+    ...CHECK_IDS.map((id) => [id, CHECKS_DONE[id]] as const),
     ...Object.entries(ANSWERS), ...Object.entries(OUTCOMES), ...Object.entries(JOB),
   ];
   it.each(all)("%s has Hindi and English", (_id, words) => {

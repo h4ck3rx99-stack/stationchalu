@@ -1,5 +1,5 @@
-/** The technician's screen in Hindi and English, and the reasons why a driver cannot be served. */
-import type { CauseId, CheckId, PartId, UnservedReason } from "../../core/types";
+/** The technician's screen in Hindi and English. */
+import type { CauseId, CheckId, PartId } from "../../core/types";
 import { CAUSE_NAMES } from "./names";
 import type { Words } from "./reasons";
 
@@ -100,18 +100,22 @@ export const JOB = {
   note: { hi: "नोट लिखिए (ज़रूरी नहीं)", en: "Note (optional)" },
   arrivedFirst: { hi: "स्टेशन पहुंचकर दबाइए।", en: "Tap this at the station." },
   signOffWhy: { hi: "मरम्मत के बाद दबाइए। स्टेशन तभी चालू माना जाएगा जब रीडिंग 3 मिनट ठीक रहेगी।", en: "Tap after the repair. The case closes only when the readings stay good for 3 minutes." },
-  checking: { hi: "रीडिंग की जांच चल रही है। आपको कुछ नहीं करना है।", en: "The readings are being checked. Nothing for you to do." },
+  stepFirst: { hi: "पहले ऊपर लिखा काम कीजिए। उसके बाद रीडिंग की जांच होगी।", en: "First do the step above. The readings are checked after that." },
+  stepLeft: { hi: "स्टेशन पर एक काम बाकी है। उसके बिना जांच पूरी नहीं होगी।", en: "One step at the station is still open. The check cannot finish without it." },
+  arrivedWhileChecking: { hi: "रीडिंग की जांच चल रही है। स्टेशन पहुंचकर दबाइए।", en: "The readings are being checked. Tap this when you reach the station." },
+  swapInDemo: { hi: "इस डेमो में बैटरी “Station” स्क्रीन पर बदली जाती है।", en: "In this demo, the battery is swapped on the Station screen." },
+  openStation: { hi: "Station स्क्रीन खोलिए", en: "Open the Station screen" },
+  breakFirst: { hi: "Station स्क्रीन पर कुछ खराब कीजिए", en: "Break something on the Station screen" },
+  asking: { hi: "साथी से खतरे के बारे में पूछा जा रहा है। अभी हाथ न लगाएं।", en: "The partner is being asked about a danger. Do not touch anything yet." },
+  openedAgain: { hi: "यह केस बंद हो गया था, पर फिर से खुला है।", en: "This case was closed, but has been opened again." },
+  confirmSafe: { hi: "आपने खतरे के बारे में लिखा था। क्या जगह अब सुरक्षित है?", en: "You wrote about a danger. Is the place safe now?" },
+  notYet: { hi: "अभी नहीं", en: "Not yet" },
+  yesSafe: { hi: "हां, सुरक्षित है", en: "Yes, it is safe" },
+  confirmHint: { hi: "“हां” दबाने पर साइन ऑफ़ हो जाएगा और खतरा हट जाएगा।", en: "“Yes” signs the job off and ends the danger." },
+  checking: { hi: "रीडिंग की जांच चल रही है। अभी आपके लिए कोई काम नहीं है।", en: "The readings are being checked. Nothing for you to do." },
   doneWhy: { hi: "यह काम पूरा हो गया है।", en: "This job is finished." },
   notProven: { hi: "रीडिंग से मरम्मत पक्की नहीं हुई। केस अभी खुला है।", en: "The readings did not prove the repair. The case is still open." },
   cancelledWhy: { hi: "आपके पहुंचने से पहले स्टेशन ठीक चलने लगा।", en: "The station worked again before you arrived." },
   demoRepair: { hi: "इस डेमो में मरम्मत “Station” स्क्रीन पर होती है।", en: "In this demo, the repair itself is done on the Station screen." },
   refused: { hi: "अभी साइन ऑफ़ नहीं हो सकता", en: "Cannot sign off yet" },
 } as const satisfies Record<string, Words>;
-
-export const UNSERVED: Readonly<Record<UnservedReason, Words>> = {
-  no_station_in_range: { hi: "पहुंच में कोई खुला स्टेशन नहीं है", en: "No open station is within range" },
-  no_charged_stock: { hi: "पहुंच के किसी स्टेशन में चार्ज बैटरी नहीं बची", en: "No charged battery is left within range" },
-  queue_full: { hi: "पास के स्टेशनों पर बहुत लंबी कतार है", en: "The queues at the stations nearby are full" },
-  station_blocked: { hi: "स्टेशन बंद है और कोई बैटरी रोकी नहीं जा सकी", en: "The station is down, and no battery could be kept" },
-  range_reserve: { hi: "अगला स्टेशन सिर्फ़ सुरक्षित रिज़र्व खर्च करके मिल सकता है", en: "The next station can only be reached on the safety reserve" },
-};

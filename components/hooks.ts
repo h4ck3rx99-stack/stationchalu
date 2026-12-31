@@ -19,19 +19,19 @@ export type Send = (command: Command) => Promise<Sent> | undefined;
 const REFUSAL_SHOWN_MS = 8_000;
 
 /** A command whose refusal is shown beside its button for a while. */
-export function useRefusal(send: Send): { refusal: Words | null; run: (command: Command) => Promise<boolean> } {
+export function useRefusal(send: Send): { refusal: Words | null; run: (command: Command) => Promise<Sent | undefined> } {
   const [refusal, setRefusal] = useState<Words | null>(null);
   useEffect(() => {
     if (refusal === null) return undefined;
     const timer = setTimeout(() => setRefusal(null), REFUSAL_SHOWN_MS);
     return () => clearTimeout(timer);
   }, [refusal]);
-  const run = async (command: Command): Promise<boolean> => {
+  const run = async (command: Command): Promise<Sent | undefined> => {
     const sent = send(command);
-    if (sent === undefined) return false;
+    if (sent === undefined) return undefined;
     const reply = await sent;
     setRefusal(reply?.ok ? null : replyWords(reply));
-    return reply?.ok ?? false;
+    return reply;
   };
   return { refusal, run };
 }

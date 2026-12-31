@@ -4,7 +4,7 @@
  * tap meant for the old content, or the second half of a double tap, can never
  * answer what has just appeared under the finger.
  *
- * The phone says what it offers in `data-offer`. Only a change of that starts
+ * A panel says what it offers in `data-offer`, in one place or several. Only a change of that starts
  * the wait: never a number, a colour or something that moved.
  */
 
@@ -24,7 +24,7 @@ export function guardTaps(panel: HTMLElement): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const look = (): void => {
-    const offer = panel.querySelector<HTMLElement>("[data-offer]")?.dataset.offer;
+    const offer = [...panel.querySelectorAll<HTMLElement>("[data-offer]")].map((each) => each.dataset.offer).join("|");
     const longer = panel.querySelector<HTMLElement>("[data-settle-ms]")?.dataset.settleMs;
     if (offer === known && !unseen) return;
     known = offer;

@@ -1,6 +1,7 @@
 /** What the technician's and the operations screen show, worked out from the state. Pure. */
 import type { CheckAnswerId, CheckId, GeoPoint, JobCard, SlotNumber } from "../../core/types";
-import type { AppState, CaseStateView, EvidenceState } from "../engine";
+import type { AppState, CaseStateView, EvidenceState, ShownAction } from "../engine";
+import type { JOB } from "../i18n/jobs";
 
 const isActive = (card: JobCard): boolean => card.status === "assigned" || card.status === "en_route" || card.status === "on_site";
 export const isDanger = (view: CaseStateView): boolean => view.state === "HAZARD" || view.hazard.status === "asking" || view.hazard.status === "active";
@@ -17,6 +18,33 @@ export function jobsToShow(state: AppState): readonly JobCard[] {
   };
   const active = state.jobCards.filter(isActive).sort((a, b) => danger(a) - danger(b) || a.createdAtSimTime - b.createdAtSimTime);
   return active.length > 0 ? active : state.jobCards.slice(-1);
+}
+
+/** What is left to do for this technician: only once they are at the station. */
+export function stepsFor(card: JobCard, view: CaseStateView | null): readonly ShownAction[] {
+  return card.status === "on_site" ? (view?.checklist?.technicianActions ?? []) : [];
+}
+
+/** True for a case that has been closed before, whatever it is now. The gate writes only results and closings. */
+const wasClosed = (view: CaseStateView): boolean => view.timeline.some(({ actor, type }) => actor === "gate" && type !== "gate_result");
+
+/** The one line on a job card that says what to do now, or how the job ended. It must be true in every state. */
+export function jobLine(card: JobCard, view: CaseStateView | null): keyof typeof JOB {
+  const checking = view?.state === "VERIFYING";
+  switch (card.status) {
+    case "assigned":
+    case "en_route":
+      return checking ? "arrivedWhileChecking" : "arrivedFirst";
+    case "on_site":
+      if (!checking) return "signOffWhy";
+      return stepsFor(card, view).length > 0 ? "stepFirst" : "checking";
+    case "cancelled":
+      return "cancelledWhy";
+    case "done":
+      if (checking) return (view.checklist?.actions.length ?? 0) > 0 ? "stepLeft" : "checking";
+      if (view === null || view.state === "CLOSED") return "doneWhy";
+      return wasClosed(view) ? "openedAgain" : "notProven";
+  }
 }
 
 export interface CheckLine {

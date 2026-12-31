@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SLOT_NUMBERS, THRESHOLDS, type JobCard, type SlotNumber } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
-import { checkLines, isDanger, jobsToShow } from "../lib/client/ops";
+import { checkLines, isDanger, jobLine, jobsToShow, stepsFor } from "../lib/client/ops";
 import { INSTANT, guardTaps } from "../lib/client/taps";
 import { clockText } from "../lib/client/view";
 import { ANSWERS, CHECKS_DONE, JOB, OUTCOMES, PARTS, answerWords, causeWords } from "../lib/i18n/jobs";
@@ -95,34 +95,57 @@ function Readings({ state, slots, lang, old }: { state: AppState; slots: readonl
   );
 }
 
-/** Arrive, then sign off. The rows keep their height, and signing off never lies where arriving was. */
+/** Arrive, then sign off. Signing off never lies where arriving was, and a changed offer waits a moment (lib/client/taps.ts). */
 function Actions({ card, view, lang, send }: { card: JobCard; view: CaseStateView; lang: Lang; send: Send }) {
   const { refusal, run } = useRefusal(send);
   const [note, setNote] = useState("");
-  // The job counts as done from the sign-off, but the readings still have to prove it.
+  /** A note about a danger was refused. Until a sign-off goes through, each one is asked about first. */
+  const [wroteDanger, setWroteDanger] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const checking = view.state === "VERIFYING";
-  const coming = !checking && card.status !== "on_site";
+  const coming = card.status === "en_route" || card.status === "assigned";
   const signOff = async (): Promise<void> => {
-    if (await run({ type: "sign_off", caseId: view.id, note: note.trim() === "" ? null : note })) setNote("");
+    setConfirming(false);
+    const reply = await run({ type: "sign_off", caseId: view.id, note: note.trim() === "" ? null : note });
+    if (reply?.ok) {
+      setNote("");
+      setWroteDanger(false);
+    } else if (reply?.error?.code === "hazard_in_note") {
+      setWroteDanger(true);
+    }
   };
+  const asks = confirming && !coming && !checking;
+  // The question has to be read now, so it takes the place of the refusal before it.
+  const refused = asks ? null : refusal;
+  const held = (
+    <span className="whitespace-nowrap" role="status"><span className="figures text-3xl font-bold leading-none" data-testid="job-held">{clockText(view.checklist?.heldSimMs ?? 0, true)}</span> <span className="text-sm">{PHONE.held[lang]}</span></span>
+  );
   return (
-    <div className="space-y-1.5 border-t-2 border-steel-deep bg-white p-2.5">
-      <p role={refusal === null ? undefined : "alert"} data-testid="job-hint"
-        className={`flex min-h-11 items-center gap-2 leading-tight ${refusal === null ? "text-ink-soft" : "rounded-md bg-brick px-2 py-1 font-bold text-white"}`}>
-        {refusal !== null && <CrossIcon className="size-6 shrink-0" />}
-        <span>{refusal !== null ? `${JOB.refused[lang]}. ${refusal[lang]}` : (coming ? JOB.arrivedFirst : checking ? JOB.checking : JOB.signOffWhy)[lang]}</span>
-      </p>
+    <div data-offer={asks ? "confirm" : ""} className="space-y-1.5 border-t-2 border-steel-deep bg-white p-2.5">
+      <div className="flex items-center gap-2.5">
+        <p role={refused === null ? undefined : "alert"} data-testid="job-hint"
+          className={`flex min-h-11 flex-1 items-center gap-2 leading-tight ${refused !== null ? "rounded-md bg-brick px-2 py-1 font-bold text-white" : asks ? "text-lg font-bold" : "text-ink-soft"}`}>
+          {refused !== null && <CrossIcon className="size-6 shrink-0" />}
+          <span>{refused !== null ? `${JOB.refused[lang]}. ${refused[lang]}` : JOB[asks ? "confirmSafe" : jobLine(card, view)][lang]}</span>
+        </p>
+        {checking && held}
+      </div>
       {coming ? (
         <>
           <Button kind="act" className="h-14 w-full text-xl" onClick={() => run({ type: "technician_arrive", caseId: view.id })}><HandIcon className="size-6" />{JOB.arrived[lang]}</Button>
           <p className="grid h-14 place-items-center text-center text-sm text-ink-soft">{JOB.demoRepair[lang]}</p>
         </>
-      ) : checking ? (
-        <p className="grid h-[7.375rem] place-items-center text-center" role="status">
-          <span><span className="figures text-5xl font-bold leading-none" data-testid="job-held">{clockText(view.checklist?.heldSimMs ?? 0, true)}</span> {PHONE.held[lang]}</span>
-        </p>
+      ) : checking ? null : asks ? (
+        <>
+          {/* Both above the place of "Sign off", so that no second tap can say yes. */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button always kind="act" className="h-14 text-xl" onClick={() => setConfirming(false)}>{JOB.notYet[lang]}</Button>
+            <Button className="h-14 text-lg" onClick={signOff}>{JOB.yesSafe[lang]}</Button>
+          </div>
+          <p className="grid h-14 place-items-center text-center text-sm text-ink-soft">{JOB.confirmHint[lang]}</p>
+        </>
       ) : (
-        <form className="space-y-1.5" onSubmit={(event) => { event.preventDefault(); void signOff(); }}>
+        <form className="space-y-1.5" onSubmit={(event) => { event.preventDefault(); if (wroteDanger) setConfirming(true); else void signOff(); }}>
           <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={MAX_NOTE} aria-label={JOB.note[lang]} placeholder={JOB.note[lang]}
             className="h-14 w-full rounded-md border-2 border-ink-soft bg-white px-3 text-lg placeholder:text-ink-soft" />
           <Button type="submit" kind="act" className="h-14 w-full text-xl"><CheckIcon className="size-6" />{JOB.signOff[lang]}</Button>
@@ -131,6 +154,8 @@ function Actions({ card, view, lang, send }: { card: JobCard; view: CaseStateVie
     </div>
   );
 }
+
+const SWAPS: readonly string[] = ["insert_battery", "replace_full_battery", "replace_unreadable_battery", "retire_bad_battery", "remove_retired_battery"];
 
 function Job({ state, card, lang, old, send }: { state: AppState; card: JobCard; lang: Lang; old: boolean; send: Send }) {
   const view = state.cases.find((each) => each.id === card.caseId) ?? null;
@@ -141,21 +166,24 @@ function Job({ state, card, lang, old, send }: { state: AppState; card: JobCard;
   const checking = view?.state === "VERIFYING";
   const danger = !over && view !== null && isDanger(view);
   const slots = view === null || view.affectedSlots.length === 0 ? card.affectedSlots : view.affectedSlots;
-  const toDo = over ? [] : (view?.checklist?.technicianActions ?? []);
+  const toDo = stepsFor(card, view);
   return (
     <div ref={panel} className="flex min-h-0 flex-1 flex-col" data-testid="job" data-status={card.status}>
       <div data-offer={`${card.id} ${card.status} ${view?.state}`} data-scrolls="" tabIndex={0} role="region" aria-label={JOB.title[lang]}
         className="relative min-h-0 flex-1 space-y-3 overflow-y-auto bg-enamel p-3">
-        {danger && <p role="alert" className="flex items-center gap-2 rounded-md bg-brick px-3 py-2 text-xl font-bold leading-tight text-white"><WarningIcon className="size-7 shrink-0" />{JOB.danger[lang]}</p>}
+        {danger && <p role="alert" className="flex items-center gap-2 rounded-md bg-brick px-3 py-2 text-xl font-bold leading-tight text-white"><WarningIcon className="size-7 shrink-0" />{JOB[view.hazard.status === "asking" ? "asking" : "danger"][lang]}</p>}
         <div>
           <h2 className="text-[28px] font-bold leading-tight">{JOB.station[lang]} 1, {slots.length === 0 ? JOB.wholeStation[lang] : `${JOB.slot[lang]} ${slots.join(", ")}`}</h2>
           {over && !checking && (
-            <p className="mt-1 text-lg leading-snug">{(card.status === "cancelled" ? JOB.cancelledWhy : view?.state === "CLOSED" ? JOB.doneWhy : JOB.notProven)[lang]}</p>
+            <p className="mt-1 text-lg leading-snug">{JOB[jobLine(card, view)][lang]}</p>
           )}
         </div>
         {toDo.length > 0 && (
           <Section title={JOB.toDo[lang]}>
             <ul data-testid="job-todo" className="space-y-1">{toDo.map((each) => <li key={`${each.action} ${each.slot}`} className="rounded-md bg-marigold-tint px-2.5 py-1.5 font-semibold leading-snug">{each.text[lang]}</li>)}</ul>
+            {toDo.some((each) => SWAPS.includes(each.action)) && (
+              <p className="mt-1.5 leading-snug text-ink-soft">{JOB.swapInDemo[lang]} <Link href="/" className="inline-flex min-h-11 items-center font-semibold text-ink underline underline-offset-4">{JOB.openStation[lang]}</Link></p>
+            )}
           </Section>
         )}
         {!over && (
@@ -205,7 +233,7 @@ export function TechnicianScreen() {
             <WrenchIcon className="size-12" />
             <h2 className="text-[26px] font-bold leading-tight">{JOB.noJob[lang]}</h2>
             <p className="text-lg leading-snug text-ink-soft">{JOB.noJobWhy[lang]}</p>
-            <Link href="/" lang="en" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Break something on the Station screen</Link>
+            <Link href="/" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">{JOB.breakFirst[lang]}</Link>
           </div>
         ) : <Job key={card.id} state={state} card={card} lang={lang} old={old} send={store.tap} />}
       </main>
