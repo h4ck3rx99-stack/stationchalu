@@ -90,7 +90,7 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
   const job = state.jobCards.find((card) => card.id === view?.jobCardId && (card.status === "en_route" || card.status === "on_site"));
   const done = task !== null && doneKey === task.key;
   return (
-    <section aria-labelledby="hands-title" data-testid="hands" className="rounded-lg bg-white p-2.5 max-lg:order-first">
+    <section aria-labelledby="hands-title" data-testid="hands" className="rounded-lg bg-white px-2.5 py-1 max-lg:order-first">
       <h3 id="hands-title" className="sr-only">At the station</h3>
       {/* The card always has its place: if it came and went, it would push the buttons below. */}
       {task === null && (job === undefined || view === null) && (
@@ -159,7 +159,7 @@ function Bench({ state, send }: { state: AppState; send: Send }) {
   const wide = STATION_WIDE.includes(causeId);
   const { faults } = state.simulator;
   return (
-    <section aria-labelledby="bench-title" data-testid="bench" className="on-dark mt-auto rounded-lg bg-bench p-2.5 text-white">
+    <section aria-labelledby="bench-title" data-testid="bench" className="on-dark mt-auto rounded-lg bg-bench px-2.5 py-2 text-white">
       <h3 id="bench-title" className="font-bold leading-tight">Break something</h3>
       {/* A refusal takes the place of the note, so that it moves nothing. */}
       <p role={refusal === null ? undefined : "alert"}

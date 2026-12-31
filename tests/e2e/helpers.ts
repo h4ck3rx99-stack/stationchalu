@@ -21,7 +21,8 @@ export const HI = {
 export async function open(page: Page, size = LAPTOP): Promise<void> {
   await page.setViewportSize(size);
   await page.goto("/");
-  await expect(page.getByTestId("phone")).toBeVisible();
+  // Longer than usual: if many tests open a session at once, the page waits and tries again by itself.
+  await expect(page.getByTestId("phone")).toBeVisible({ timeout: 20_000 });
   // The demo speed is set by the page itself on a new session.
   await expect(page.getByRole("combobox", { name: "Clock speed" })).toHaveValue("10");
 }

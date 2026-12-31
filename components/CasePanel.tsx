@@ -74,17 +74,19 @@ function CauseRow({ cause, was, open, onOpen }: { cause: CauseState; was: number
 function Why({ cause }: { cause: CauseState }) {
   // A compared answer matters most: it says whether to believe the partner's word.
   const evidence = [...cause.evidence].sort((a, b) => Number(b.confirmation !== undefined) - Number(a.confirmation !== undefined));
+  const unknown = cause.unknowns.length === 0 ? "nothing that would change much"
+    : cause.unknowns.map((each) => each.charAt(0).toLowerCase() + each.slice(1)).join("; ");
   return (
-    <div id="cause-why" data-testid="cause-why" role="region" tabIndex={0} aria-label={`What points to: ${CAUSE_NAMES[cause.causeId]}`}
-      className="relative mt-1.5 h-44 overflow-y-auto rounded-md bg-white px-2 py-1.5 lg:h-[6.75rem]">
-      <ul className="space-y-1">{evidence.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
-      {cause.unknowns.length > 0 && (
-        <p className="mt-1 flex gap-1.5 text-[15px] leading-tight text-ink-soft">
-          <QuestionIcon className="mt-0.5 size-4 shrink-0" />
-          <span><strong>Still unknown:</strong> {cause.unknowns.map((each) => each.charAt(0).toLowerCase() + each.slice(1)).join("; ")}.</span>
-        </p>
-      )}
-    </div>
+    <>
+      <div id="cause-why" data-testid="cause-why" role="region" tabIndex={0} aria-label={`What points to: ${CAUSE_NAMES[cause.causeId]}`}
+        className="relative mt-1.5 h-36 overflow-y-auto rounded-md bg-white px-2 py-1.5 lg:h-[5.25rem]">
+        <ul className="space-y-1">{evidence.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
+      </div>
+      <p className="mt-1 flex h-10 gap-1.5 px-2 text-[15px] leading-tight text-ink-soft lg:h-5">
+        <QuestionIcon className="mt-0.5 size-4 shrink-0" />
+        <span className="line-clamp-2 lg:line-clamp-1"><strong>Still unknown:</strong> {unknown}.</span>
+      </p>
+    </>
   );
 }
 
@@ -97,7 +99,7 @@ function Causes({ view, before }: { view: CaseStateView; before: Props["before"]
   const top = view.ranking.slice(0, SHOWN_CAUSES);
   const open = top.find((cause) => cause.causeId === chosen) ?? top[0];
   return (
-    <section aria-labelledby="causes-title">
+    <section aria-labelledby="causes-title" className="shrink-0">
       <h3 id="causes-title" className="flex flex-wrap items-baseline justify-between gap-x-3 font-bold">
         Likely causes <span className="text-sm font-normal text-ink-soft">Check {view.checksThisCase} of {view.maxChecksPerCase} used. Chances are our assumptions.</span>
       </h3>
@@ -125,7 +127,7 @@ function Response({ state, view }: { state: AppState; view: CaseStateView }) {
   }[job.status];
   const part = job?.suggestedPart ?? null;
   return (
-    <section aria-label="Response" data-testid="response" className="space-y-0.5 rounded-md bg-steel px-2.5 py-1.5 text-[15px] leading-tight">
+    <section aria-label="Response" data-testid="response" className="shrink-0 space-y-0.5 rounded-md bg-steel px-2.5 py-1.5 text-[15px] leading-tight">
       {job !== undefined && (
         <p className="flex items-center gap-1.5"><WrenchIcon className="size-4 shrink-0" />
           <span><strong>{technician?.name ?? "Technician"}</strong> {status}{part === null || part === "none" || job.status === "cancelled" ? "" : `, with ${PART_NAMES[part]}`}</span></p>
@@ -171,7 +173,7 @@ function Checklist({ view, refused: latest, old }: { view: CaseStateView; refuse
   const held = live ? (checklist?.heldSimMs ?? 0) : 0;
   const failed = view.lastFailureReason;
   return (
-    <section aria-labelledby="proof-title" data-testid="checklist" className={proofFirst(view, refused) ? "max-lg:-order-1" : ""} data-outcome={checklist?.outcome ?? "none"} data-old={old}>
+    <section aria-labelledby="proof-title" data-testid="checklist" className={`shrink-0 ${proofFirst(view, refused) ? "max-lg:-order-1" : ""}`} data-outcome={checklist?.outcome ?? "none"} data-old={old}>
       <div className="flex items-end justify-between gap-2">
         <h3 id="proof-title" className="font-bold leading-tight">Proof before closing
           <span className="block text-sm font-normal text-ink-soft">All six must hold for 3 minutes. Nobody can close it by hand.</span></h3>
@@ -255,7 +257,7 @@ export function CasePanel({ state, view, before, refused, old }: Props) {
   const Icon = view.state === "CLOSED" ? CheckIcon : view.state === "HAZARD" || view.hazard.status === "asking" ? WarningIcon : null;
   const look = view.state === "CLOSED" ? "text-leaf" : Icon === WarningIcon ? "text-brick" : "";
   return (
-    <div className="flex min-h-full flex-col gap-2 lg:h-full" data-testid="case" data-state={view.state}>
+    <div className="flex min-h-full flex-col gap-1.5 lg:h-full" data-testid="case" data-state={view.state}>
       <div className="flex items-center justify-between gap-2 max-lg:-order-2 max-lg:h-14">
         <h2 className={`flex items-center gap-1.5 text-xl font-bold leading-tight ${look}`}>{Icon !== null && <Icon className="size-6 shrink-0" />}{title}</h2>
         <p className="whitespace-nowrap text-sm text-ink-soft">{view.id.replace("case-", "Case ")}, {slots}</p>
