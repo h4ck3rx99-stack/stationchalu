@@ -183,3 +183,22 @@ The builder then found two dead ends while writing tests that check whether an o
 1. *Is 0 of 300 proof?* No. With 300 separate cases, the true rate could still be up to about 1.3%. Some of the 300 are near copies, so the real limit could be well above that; we have not counted it. And it is a simulation.
 2. *Who wrote the test?* A Gemini session wrote the scenarios. Claude wrote the diagnosis and is blocked from the scenario folder. It all ran on one computer, so this is a careful separation, not proof.
 3. *Why show weak results?* Because the gate is what makes the system safe, not a perfect diagnosis. A wrong guess costs time. In these 300 cases it never closed a broken station.
+
+## T7: The three main screens
+
+**What it does.** Shows the whole story at once on a laptop: the station, the partner's phone in Hindi, and the case. On a phone you see one at a time, partner first.
+
+**Why it is built this way.**
+- The partner sees one instruction at a time, with a picture and big buttons. A shop owner is standing at a machine, not reading a manual.
+- "Fixed" on a broken slot fills the phone with "अभी ठीक नहीं हुआ है" and a meter showing 0 A. The proof is something you can see, not a rule you must believe.
+- Old readings turn grey with the time they were last seen. A missing reading says "No reading", never 0.
+- The simulator's controls have their own colour, so nobody mistakes "Break something" for part of the product.
+
+**Worked example** (10 times speed). Break slot 3's charger. The app asks one or two questions and calls a technician with a charger part. Tap "Fixed": refused, 0 A. Tap Repair, and the 3-minute check takes 18 real seconds. The whole run takes about 45 seconds.
+
+**What independent testing caught.** On the first version, a quick double tap on Send also answered "No" to the danger question, because "No" appeared under the finger. It happened 12 times out of 12, and the danger check was skipped unread. *Now* the screen waits 1.5 seconds before it takes a "No", the buttons sit elsewhere, and the server refuses a "No" that comes too fast. A "Yes" always counts at once.
+
+**Questions a judge might ask**
+1. *Does it work without AI?* Yes. This version uses no AI at all. The phone shows "सामान्य मोड" (basic mode).
+2. *Has a real partner used it?* No. A model checked the Hindi, not yet a person. It has not been tried on a real phone or with a screen reader either.
+3. *Why does it sometimes ask two questions?* One answer leaves the charger fault just under our 80% limit. We kept the limit and did not adjust it for the demo.

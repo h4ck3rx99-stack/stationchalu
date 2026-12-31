@@ -1,10 +1,10 @@
 # Morning report, 31 Dec 2026
 
-*Last updated 5:55 AM. All data in the project is simulated.*
+*Last updated 7:15 AM. All data in the project is simulated.*
 
 ## In one minute
 - The whole core works: simulator, safety, diagnosis, closing gate, rerouting, database and API.
-- The three main screens are built and are in their second review round.
+- The three main screens are finished, reviewed and checked.
 - The held-out score is in: **0 of 300** broken stations closed, against 18 of 300 when trusting the "Fixed" tap.
 - **The live site has not changed yet.** Nothing was pushed overnight, because each push asks you for approval.
 
@@ -14,14 +14,14 @@
 | T2 | Safety: 8 checks, danger words, your new danger question |
 | T3b, T3c | Diagnosis follow-ups, including checking swap answers against the readings |
 | T4, T4b | The closing gate, and lost readings |
-| T6, T6b | Database, sessions and API |
+| T6, T6b, T6c | Database, sessions and API |
+| T7 | Station, partner phone and case screens |
 | T10 | The evaluation and its report |
 
 T0, T1, T3 and T5 were already on GitHub.
 
 ## Open
-- **T7, screens:** second round. The evaluator found that a double tap on Send could answer "No" to the danger question unread.
-- **T9, technician and operations screens:** next. The brief is ready.
+- **T9, technician and operations screens:** being built.
 - **T8 and T11:** waiting for you, as you asked.
 
 ## What independent testing caught tonight
@@ -33,7 +33,7 @@ These passed the builder's own tests, and most also passed the reviewer:
 5. A slot at 72 °C raised no alarm for 3 minutes after a sign-off.
 6. A double tap could answer "No" to the danger question.
 
-Good material for the video and the jury. The first three are in `EXPLAIN.md` under T4, the next two under T6.
+Good material for the video and the jury. The first three are in `EXPLAIN.md` under T4, the next two under T6, the last under T7.
 
 ## The score, honestly
 | | StationChalu | Simpler way |

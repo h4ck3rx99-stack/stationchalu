@@ -9,10 +9,10 @@
 | T5 Rerouting and dispatch | Merged 2026-12-31, [PR 8](https://github.com/h4ck3rx99-stack/stationchalu/pull/8) |
 | T3c swap answers, T2b texts | Approved and clear, in `night` |
 | Gate follow-ups (T4b) | Approved and clear, in `night` |
-| T6 Database and API | Approved and clear after 2 review rounds, in `night`. Small follow-ups on `t6-followups` |
+| T6 Database and API, T6b, T6c | Approved and clear, in `night` |
 | T10 Evaluation | Scored once on held-out scenarios; report approved and clear, in `night` |
-| T7 Screens | In progress, branch `t7-screens` |
-| T9 Technician and operations screens | After T7 |
+| T7 Screens | Approved and clear after 3 review rounds, in `night` |
+| T9 Technician and operations screens | In progress, branch `t9-ops` |
 | T8, T11 | Wait for Aayush |
 
 ## To resume
