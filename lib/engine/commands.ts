@@ -114,9 +114,10 @@ async function reportProblem(world: World, command: Extract<EngineCommand, { typ
   const named = command.slot ?? slotInText(command.text);
   const { level } = classifyReport(command.text);
   const asked = world.openCases.findLast((view) => openPowerQuestion(world, view) !== null);
-  if (asked !== undefined && named === null && level === "none") {
+  const open = asked === undefined ? null : openPowerQuestion(world, asked);
+  if (asked !== undefined && open !== null && named === null && level === "none") {
     // A plain yes or no is the answer, and no new problem. Anything else is a report as always.
-    const answer = readPowerAnswer(command.text);
+    const answer = readPowerAnswer(command.text, topic(open));
     if (answer !== null) {
       world.append([closeQuestion(world, asked, answer, command.text)]);
       return { ...done, caseId: asked.caseId };
@@ -290,7 +291,7 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   if (open !== null) {
     return topic(open) === "power"
       ? refuse("power_question_open", "First tell us: is the power back?")
-      : refuse("neighbour_question_open", "First tell us: do the neighbouring shops have power?");
+      : refuse("neighbour_question_open", "First tell us: do the shops or houses next to you have power?");
   }
   const paused = stationPaused(world);
   const ownHazard = view.hazardStatus === "active" || view.hazardStatus === "asking";

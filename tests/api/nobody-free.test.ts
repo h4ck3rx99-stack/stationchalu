@@ -49,7 +49,7 @@ it("two unanswered messages about the power make a case urgent while nobody is f
   expect(state.cases.filter(isUrgent)).toEqual([]);
 });
 
-it("the same when nobody can tell why the power is gone", async () => {
+it("the same when the neighbours have power, so that the fault is at the station", async () => {
   const b = new Browser();
   await b.state();
   await b.do({ type: "report", text: "slot 3 charge nahi ho raha" });
@@ -62,12 +62,15 @@ it("the same when nobody can tell why the power is gone", async () => {
     return b.do({ type: "answer_power_question", caseId: "case-1", questionId: question?.questionId, answer: said });
   };
   await answer("power", "no");
+  // Not sure is for operations to decide, and nobody is missing yet.
   expect((await answer("neighbours", "not_sure")).cases.filter(isUrgent)).toEqual([]);
-  let state = await answer("neighbours", "not_sure");
+  expect((await answer("neighbours", "not_sure")).cases).toMatchObject([{ needsDecision: {}, noTechnicianFree: false }]);
+  await answer("power", "no");
+  let state = await answer("neighbours", "yes");
   expect(state.jobCards).toEqual([]);
   const urgent = openCases(state)[0];
   expect(isUrgent(urgent)).toBe(true);
-  expect(urgent.timeline.find((each) => each.text === "The cause of the power loss is not confirmed.")?.simTime).toBe(urgent.noTechnicianSince);
+  expect(urgent.timeline.find((each) => each.text === "The neighbours have power, but the station still has no supply.")?.simTime).toBe(urgent.noTechnicianSince);
 
   everybodyIsAway.now = false;
   later(SECOND);

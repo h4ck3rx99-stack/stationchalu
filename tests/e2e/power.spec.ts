@@ -99,17 +99,49 @@ test("a trip looks like a power cut: after No the neighbours are asked about, wi
   await settled(page);
   await button(page, HI.no).click();
   const question = page.getByTestId("check");
-  await expect(question).toContainText("कृपया देखिए, क्या आस-पास की दुकानों में बिजली आ रही है?");
+  await expect(question).toContainText("क्या आपके पास वाली दुकानों या घरों में बिजली है?");
   await expect(question.locator("img")).toHaveJSProperty("complete", true);
   expect(await question.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-  expect(await page.getByTestId("listen").getAttribute("data-speech")).toContain("आस-पास की दुकानों में");
+  expect(await page.getByTestId("listen").getAttribute("data-speech")).toContain("आपके पास वाली दुकानों या घरों में");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await settled(page);
   for (const answer of ["हां, बिजली है", "नहीं, बिजली नहीं है"]) await expect(button(page, answer)).toBeInViewport({ ratio: 1 });
   await button(page, HI.fixed).click();
-  await expect(phone(page)).toContainText("पहले बताइए, क्या आस-पास की दुकानों में बिजली आ रही है?");
+  await expect(phone(page)).toContainText("पहले बताइए, क्या आपके पास वाली दुकानों या घरों में बिजली है?");
   await settled(page);
   await button(page, "हां, बिजली है").click();
   await expectScreen(page, "technician", 15_000);
+});
+
+test("a silent station, and twice not sure about the neighbours: operations have to decide, and nobody is sent", async ({ page }) => {
+  await open(page, PHONE);
+  await report(page, "slot 3 charge nahi ho raha");
+  await expectScreen(page, "check");
+  await post(page, { type: "inject_fault", causeId: "C2" });
+  await expectScreen(page, "waiting_power");
+  await post(page, { type: "inject_fault", causeId: "C10" });
+  await post(page, { type: "set_speed", speed: 60 });
+  await expectScreen(page, "power_question", 20_000);
+  await settled(page);
+  await button(page, HI.no).click();
+  for (const wait of [5_000, 20_000]) {
+    await expect(page.getByTestId("check")).toContainText("क्या आपके पास वाली दुकानों या घरों में बिजली है?", { timeout: wait });
+    await settled(page);
+    await button(page, HI.notSure).click();
+    await expectScreen(page, "waiting_power");
+  }
+  await post(page, { type: "set_speed", speed: 1 });
+  for (const size of [LAPTOP, PHONE]) {
+    await page.setViewportSize(size);
+    await page.goto("/operations");
+    const flagged = page.getByTestId("ops-case-1");
+    await expect(flagged).toHaveAttribute("data-undecided", "true");
+    await expect(flagged.getByTestId("needs-decision")).toContainText(/Needs a decision\s*waiting \d:\d\d:\d\d/);
+    await expect(flagged).toContainText("Please call the partner and decide.");
+    await expect(flagged).not.toContainText("is on the way");
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await page.screenshot({ path: test.info().outputPath(`decision-${size.width}.png`) });
+  }
 });
