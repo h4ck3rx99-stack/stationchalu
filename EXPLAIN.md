@@ -71,21 +71,21 @@ In those 3 minutes the charge rises 1.5 points, which is 0.5 a minute. That rise
 - It uses Bayes' rule: start with how common each cause is, then adjust with every clue. All the numbers are in one table, and every row says why.
 - "Not sure" changes nothing. Punishing an honest answer would teach people to guess.
 - "Something else" never drops below 2%, so the system can always admit it does not know.
-- Partners make mistakes. The battery-swap and reseat checks assume 1 answer in 10 is wrong, so a single answer counts for less.
+- Partners make mistakes, so answers are checked. After a battery swap, the live readings are compared with the answer. If they agree, we assume a 1 in 20 chance it is still misleading. If the readings cannot tell, 1 in 5, and it is marked "partner-reported, not confirmed". If they disagree, the readings win and the question is asked once more.
 
 **Worked example** (simulated charger failure in slot 3).
 
 | What we know | Charger failed (C4) | Battery fault (C7) | Loose connector (C6) |
 |---|---|---|---|
 | Readings only | 54.8% | 29.9% | 12.8% |
-| The battery charges in another slot | 74.2% | 6.6% | 17.0% |
-| A good battery fails in slot 3 too | **82.4%** | 1.2% | 14.3% |
+| The battery charges in another slot, confirmed by the readings | 76.0% | 4.4% | 17.4% |
+| A good battery fails in slot 3 too, also confirmed | **83.2%** | 0.5% | 14.2% |
 
-Above 80% it stops asking and acts, after two questions.
+Above 80% it stops asking and acts, after two questions. The app may ask them in the other order.
 
 **Questions a judge might ask**
 1. *Where do the probabilities come from?* From our own reasoning, not from real station data. The table is easy to replace once real repair records exist.
-2. *Can a wrong answer fool it?* Sometimes. If the partner wrongly says a good battery failed too, a battery fault can be ranked as a charger fault at about 81%. That costs a wasted visit, but the case still cannot close until the slot really charges.
+2. *Can a wrong answer fool it?* When the readings can check a swap answer, a wrong one is caught and ignored. When they cannot, for example because the battery was never moved, wrong answers can still push a wrong cause to 82-85%. That costs a wasted visit, but closing still needs the slot to really charge.
 3. *Why not a trained AI model?* There is no real data to train on, and a table can be explained line by line. When it is wrong, we can see which row caused it.
 
 ## T2: Keeping people safe
@@ -131,7 +131,7 @@ Above 80% it stops asking and acts, after two questions.
 All three are permanent tests that must never be removed. The lesson: people who write code test what they thought of. Someone else has to test what they did not.
 
 **Questions a judge might ask**
-1. *How sure are you that it cannot close a broken station?* No tested path does it. In the last round the evaluator ran 4,600 random case histories with 5,987 cases, and none closed while broken or got stuck. That is strong evidence in a simulation, not a proof about real stations.
+1. *How sure are you that it cannot close a broken station?* Apart from the 5-second case in the next answer, no tested path does it. In the last round the evaluator ran 4,600 random case histories with 5,987 cases, and none closed while broken or got stuck. That is strong evidence in a simulation, not a proof about real stations.
 2. *What can it still miss?* A fault that starts in the last 5 seconds before closing, because readings arrive every 5 seconds. If the slot fails again within 24 hours, the same case reopens.
 3. *Could the AI close a case?* No. It has no way to do it. The AI can only turn a report into facts and write short, checked texts.
 
@@ -196,7 +196,7 @@ The builder then found two dead ends while writing tests that check whether an o
 
 **Worked example** (10 times speed). Break slot 3's charger. The app asks one or two questions and calls a technician with a charger part. Tap "Fixed": refused, 0 A. Tap Repair, and the 3-minute check takes 18 real seconds. The whole run takes about 45 seconds.
 
-**What independent testing caught.** On the first version, a quick double tap on Send also answered "No" to the danger question, because "No" appeared under the finger. It happened 12 times out of 12, and the danger check was skipped unread. *Now* the screen waits 1.5 seconds before it takes a "No", the buttons sit elsewhere, and the server refuses a "No" that comes too fast. A "Yes" always counts at once.
+**What independent testing caught.** On the first version, a quick double tap on Send also answered "No" to the danger question, because "No" appeared under the finger. It happened 12 times out of 12, and the danger check was skipped unread. *Now* the screen waits 1.5 seconds before it takes a "No", the buttons sit elsewhere, and the server refuses a "No" that comes too fast. Tapping a danger in the list counts at once, and the server never refuses a "Yes".
 
 **Questions a judge might ask**
 1. *Does it work without AI?* Yes. This version uses no AI at all. The phone shows "सामान्य मोड" (basic mode).
@@ -220,4 +220,4 @@ The builder then found two dead ends while writing tests that check whether an o
 **Questions a judge might ask**
 1. *Are the places real?* No. The stations, drivers and distances are made up, and the map says so.
 2. *Why can the technician not close the case?* Because "fixed" is a claim, whoever says it. The readings are the proof.
-3. *What if no technician is free?* The case shows that, and operations can see it. The app does not pretend that someone is coming.
+3. *What if no technician is free?* The case shows that, and operations can see it. One gap is still open: the danger message that is read aloud says "We are sending a technician" even then.
