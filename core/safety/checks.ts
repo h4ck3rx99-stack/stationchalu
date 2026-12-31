@@ -80,8 +80,8 @@ export const CHECKS: Readonly<Record<CheckId, CheckDefinition>> = {
   },
   check_neighbour_power: {
     id: "check_neighbour_power",
-    textHi: "कृपया देखिए, क्या आस-पास की दुकानों में बिजली आ रही है?",
-    textEn: "Please look around. Do the neighbouring shops have power?",
+    textHi: "क्या आपके पास वाली दुकानों या घरों में बिजली है?",
+    textEn: "Do the shops or houses next to you have power?",
     picture: "checks/check_neighbour_power",
     answers: answers(["yes", "हां, बिजली है", "Yes, they have power"], ["no", "नहीं, बिजली नहीं है", "No, they have no power"]),
     seconds: 20,

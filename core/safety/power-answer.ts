@@ -1,9 +1,10 @@
 import { canonicalWord, canonicalWords, normaliseText } from "./normalise";
 
 /**
- * Reads a typed "yes" or "no" to "Is the power back?". Strict on purpose: every
- * word has to be known, and every clause has to say the same. Anything else is
- * null, because a wrong guess is worse than leaving the question open.
+ * Reads a typed "yes" or "no" to "Is the power back?", or to the question about
+ * the neighbours. Strict on purpose: every word has to be known, and every
+ * clause has to say the same. Anything else is null, because a wrong guess is
+ * worse than leaving the question open.
  */
 
 /** Words that mean the same here, under one name. */
@@ -26,7 +27,8 @@ const WORDS: Readonly<Record<string, string>> = {
   ON: "on",
   HAI: "hai h है",
   /** These say nothing by themselves. */
-  FILLER: "the is are it its has have ab abhi now just already ji अब अभी जी",
+  FILLER: "the is are it its has have ji जी",
+  NOW: "ab abhi now just already अब अभी",
   /** Only with a "no": "not yet", "abhi tak nahi". */
   SO_FAR: "yet still tak तक",
 };
@@ -46,7 +48,7 @@ function readClause(words: readonly string[]): "yes" | "no" | null {
   const names = words.map((word) => NAMES.get(word));
   if (names.includes(undefined)) return null;
   const has = (name: string): boolean => names.includes(name);
-  const said = names.filter((name) => name !== undefined && !["FILLER", "SO_FAR", "POWER", "HAI"].includes(name)).join(" ");
+  const said = names.filter((name) => name !== undefined && !["FILLER", "NOW", "SO_FAR", "POWER", "HAI"].includes(name)).join(" ");
   if (STILL_OUT.test(said)) return "no";
   if (has("SO_FAR")) return null;
   // "Bijli hai": there is power.
@@ -54,7 +56,21 @@ function readClause(words: readonly string[]): "yes" | "no" | null {
   return CAME_BACK.test(said) ? "yes" : null;
 }
 
-export function readPowerAnswer(text: string): "yes" | "no" | null {
+/**
+ * The neighbours either have power or they do not. Whoever says that it has not
+ * come back yet, or just that there is none, naturally means their own station,
+ * so a "no" has to begin with a plain no. "Nahi, bijli nahi hai" is the button.
+ */
+function readNeighbourClause(words: readonly string[], index: number): "yes" | "no" | null {
+  if (words.length > 10 || ASKING.has(words[0])) return null;
+  const names = words.map((word) => NAMES.get(word)).filter((name) => name !== "FILLER");
+  const said = names.map((name) => name ?? "?").join(" ");
+  if (/^(?:YES ?)+(?:POWER HAI)?$/u.test(said) || said === "POWER HAI") return "yes";
+  if (/^(?:(?:NO|NAHI) ?)+(?:POWER NAHI HAI)?$/u.test(said)) return "no";
+  return index > 0 && said === "POWER NAHI HAI" ? "no" : null;
+}
+
+export function readPowerAnswer(text: string, about: "power" | "neighbours" = "power"): "yes" | "no" | null {
   const plain = normaliseText(text);
   // Question marks, brackets, emoji and the like can turn the meaning round.
   if (/[^\p{L}\p{M}\p{N}\s.,;!\-\u0964]/u.test(plain)) return null;
@@ -62,7 +78,7 @@ export function readPowerAnswer(text: string): "yes" | "no" | null {
     .split(/[.,;!\-\u0964\n]+/u)
     .map(canonicalWords)
     .filter((words) => words.length > 0)
-    .map(readClause);
+    .map((words, index) => (about === "power" ? readClause(words) : readNeighbourClause(words, index)));
   const [first] = answers;
   return first !== undefined && answers.every((each) => each === first) ? first : null;
 }

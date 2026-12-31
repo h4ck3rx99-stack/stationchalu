@@ -1,10 +1,11 @@
 /**
  * Waiting for an answer that nothing else can replace. A power cut often takes
  * the router down too, so silence proves nothing: the partner is asked whether
- * the power is back. With readings, a trip at the station looks just like a
- * power cut, so the partner is also asked whether the neighbours have power.
- * The same holds for a check that nothing but its answer can move on. When
- * nobody answers, or nobody can tell, a technician goes and looks.
+ * the power is back. A trip at the station looks just like a power cut, with
+ * readings and without, so after a "No" the partner is also asked whether the
+ * neighbours have power. When nobody answers, a technician goes and looks. When
+ * the partner cannot tell, a person at operations decides. A check that nothing
+ * but its answer can move on gets the same two messages.
  */
 import type { CaseView } from "../../core/case";
 import type { PowerAnswer } from "../../core/safety";
@@ -23,7 +24,7 @@ export const POWER_ANSWER_REAL_MS = 60_000;
 export const STATION_START_MS = 2 * 60_000;
 /** This many messages in a row without an answer, and a technician goes. */
 const MAX_UNANSWERED = 2;
-/** This many times "not sure" about the neighbours, and a technician goes. */
+/** This many times "not sure" about the neighbours, and operations have to decide. */
 const MAX_UNSURE = 2;
 /**
  * Our assumption: for this long "the neighbours are dark too" is believed. The
@@ -48,8 +49,14 @@ interface PowerTalk {
   /** The partner's last answer, with the reason why it was asked. */
   readonly last: { readonly answer: PowerQuestionClosedEvent; readonly why: PowerQuestionAskedEvent["why"] } | null;
   /** The messages in a row that stayed without an answer, up to now. */
-  readonly unanswered: readonly { readonly simTime: number; readonly why: PowerQuestionAskedEvent["why"] }[];
+  readonly unanswered: readonly { readonly simTime: number; readonly byReadings: boolean }[];
 }
+
+/**
+ * True for a question that any new reading answers. No reading says anything
+ * about the neighbours, and the others were asked in spite of readings.
+ */
+const byReadings = (asked: PowerQuestionAskedEvent): boolean => asked.why === "silent" && asked.about !== "neighbours";
 
 const NO_TALK: PowerTalk = { open: null, closed: [], last: null, unanswered: [] };
 
@@ -77,7 +84,8 @@ function talk(world: World, view: CaseView): PowerTalk {
         closed.push(event);
         const why = open?.asked.why ?? "silent";
         if (event.actor === "partner") last = { answer: event, why };
-        unanswered = event.outcome === "unanswered" ? [...unanswered, { simTime: event.simTime, why }] : [];
+        const counted = { simTime: event.simTime, byReadings: open === null || byReadings(open.asked) };
+        unanswered = event.outcome === "unanswered" ? [...unanswered, counted] : [];
         open = null;
       }
     }
@@ -121,31 +129,42 @@ export function closeQuestion(
 export type PowerStep =
   | { readonly type: "wait" }
   | { readonly type: "log"; readonly event: NewLogEvent }
-  /** There is power around, but not at the station. */
+  /** The power is said to be back, but the station is not. */
   | { readonly type: "diagnose"; readonly reason: string }
-  /** Nobody answers, or nobody can tell. */
+  /** The fault is at the station, or nobody answers. */
   | { readonly type: "send"; readonly reason: string };
 
 const WAIT: PowerStep = { type: "wait" };
 
-/** What the partner said about power at the neighbours in this wait, or in the checks before it. */
-async function neighbours(world: World, view: CaseView): Promise<{ readonly darkAt: number | null; readonly unsure: number }> {
-  const said = [
-    ...(await saidOfNeighbours(world, view)).map((each) => ({ answer: each.answer, at: each.observedAtSimTime })),
-    ...talk(world, view).closed
-      .filter((each) => each.actor === "partner" && each.about === "neighbours")
-      .map((each) => ({ answer: each.outcome, at: each.simTime })),
-  ];
-  let darkAt: number | null = null;
-  let unsure = 0;
-  for (const { answer, at } of said) {
-    if (answer === "not_sure") unsure += 1;
+interface NeighbourWord {
+  /** The last clear answer, and when it was given. */
+  readonly last: { readonly lit: boolean; readonly at: number } | null;
+  /** When the partner was not sure, since the last clear answer. */
+  readonly unsureAt: readonly number[];
+}
+
+/** What the partner said about power at the neighbours in this case, since the supply went. */
+async function neighbours(world: World, view: CaseView): Promise<NeighbourWord> {
+  let last: NeighbourWord["last"] = null;
+  let unsureAt: readonly number[] = [];
+  for (const { answer, observedAtSimTime: at } of await saidOfNeighbours(world, view)) {
+    if (answer === "not_sure") unsureAt = [...unsureAt, at];
     else {
-      unsure = 0;
-      darkAt = answer === "no" ? at : null;
+      unsureAt = [];
+      last = { lit: answer === "yes", at };
     }
   }
-  return { darkAt, unsure };
+  return { last, unsureAt };
+}
+
+/**
+ * Since when a person at operations has to decide, or null. The partner was
+ * twice not sure whether the neighbours have power. Nobody is sent for that
+ * alone, the partner is still asked, and a clear answer ends it.
+ */
+export async function needsDecisionSince(world: World, view: CaseView): Promise<number | null> {
+  if (view.state !== "WAITING_POWER") return null;
+  return (await neighbours(world, view)).unsureAt[MAX_UNSURE - 1] ?? null;
 }
 
 /** What a case in WAITING_POWER needs now. `paused`: there may be a danger at the station, which comes first. */
@@ -156,7 +175,7 @@ export async function powerStep(world: World, view: CaseView, paused: boolean): 
   const log = (event: NewLogEvent): PowerStep => ({ type: "log", event });
   if (open !== null) {
     // New readings decide by themselves, whatever they show.
-    const decided = open.asked.why === "unconfirmed" ? supplyPresent === true : heard > open.asked.simTime;
+    const decided = byReadings(open.asked) ? heard > open.asked.simTime : supplyPresent === true;
     if (paused || decided) return log(closeQuestion(world, view, "withdrawn"));
     return world.serverNow < open.deadlineServerTime ? WAIT : log(closeQuestion(world, view, "unanswered"));
   }
@@ -168,38 +187,38 @@ export async function powerStep(world: World, view: CaseView, paused: boolean): 
     if (world.now - said < STATION_START_MS) return WAIT;
     return { type: "diagnose", reason: `The partner says the power is back, but the station still ${missing}.` };
   }
-  if (last?.answer.about === "neighbours" && last.answer.outcome === "yes") {
-    return { type: "diagnose", reason: `The neighbours have power, but the station still ${missing}.` };
+  // What counts is the last question that ran its course. One that a danger took away is asked again.
+  const previous = closed.findLast((each) => each.outcome !== "withdrawn");
+  const saidNo = previous?.actor === "partner" && previous.about !== "neighbours" && previous.outcome !== "yes";
+  const known = await neighbours(world, view);
+  const believed = known.last !== null && saidNo && previous.simTime - known.last.at < DARK_BELIEVED_MS;
+  if ((last?.answer.about === "neighbours" && last.answer.outcome === "yes") || (believed && known.last?.lit)) {
+    return { type: "send", reason: `The neighbours have power, but the station still ${missing}.` };
   }
   // Readings that came after a silent message answered it. They cannot tell a trip from a power cut.
-  const ignored = unanswered.filter((each) => each.why === "unconfirmed" || each.simTime >= heard).length;
+  const ignored = unanswered.filter((each) => !each.byReadings || each.simTime >= heard).length;
   if (ignored >= MAX_UNANSWERED) {
     return { type: "send", reason: `${supplyPresent === null ? "No readings, and no" : "No"} answer to 2 messages about the power.` };
   }
-  const { darkAt, unsure } = await neighbours(world, view);
-  if (unsure >= MAX_UNSURE) return { type: "send", reason: "The cause of the power loss is not confirmed." };
 
-  const ask = (why: PowerQuestionAskedEvent["why"], about: PowerTopic = "power"): PowerStep =>
+  const ask = (about: PowerTopic): PowerStep =>
     log({
-      type: "power_question_asked", simTime: world.now, sessionId: world.sessionId, actor: "system",
-      caseId: view.caseId, deadlineServerTime: world.serverNow + POWER_ANSWER_REAL_MS, why, about,
+      type: "power_question_asked", simTime: world.now, sessionId: world.sessionId, actor: "system", caseId: view.caseId,
+      deadlineServerTime: world.serverNow + POWER_ANSWER_REAL_MS, why: supplyPresent === null ? "silent" : "unconfirmed", about,
     });
-  const began = stateChanges(view).at(-1)?.simTime ?? world.now;
-  const answers = closed.filter((each) => each.actor === "partner");
-  const quietSince = Math.max(heard, began, ...answers.map((each) => each.simTime));
   // The second message follows the first at once: the partner has had the whole window already.
-  if (ignored > 0) return ask(supplyPresent === null ? "silent" : "unconfirmed", closed.at(-1)?.about);
-  if (world.now - quietSince >= ASK_AFTER_SILENCE_MS) return ask("silent");
+  if (ignored > 0) return ask(previous?.about ?? "power");
+  // Whoever says that there is no power may mean the station, and only the neighbours can tell.
+  if (saidNo && !believed) return ask("neighbours");
 
-  // The readings cannot tell an area power cut from a trip at this station, but
-  // the neighbours can. Whoever says that there is no power may mean the station.
-  if (supplyPresent !== false) return WAIT;
-  const previous = closed.at(-1);
-  const saidNo = previous?.actor === "partner" && previous.about !== "neighbours" && previous.outcome !== "yes";
-  if (saidNo && (darkAt === null || previous.simTime - darkAt >= DARK_BELIEVED_MS)) return ask("unconfirmed", "neighbours");
-  const lastAsked = Math.max(began, ...closed.map((each) => each.simTime));
-  if (world.now - lastAsked < ASK_AFTER_SILENCE_MS) return WAIT;
-  return ask("unconfirmed", unsure > 0 ? "neighbours" : "power");
+  const began = stateChanges(view).at(-1)?.simTime ?? world.now;
+  // Without readings, the 10 minutes begin with the last one, and a question that was taken back does not count.
+  const asked = supplyPresent === false ? closed : closed.filter((each) => each.actor === "partner");
+  const quietSince = Math.max(began, supplyPresent === false ? began : heard, ...asked.map((each) => each.simTime));
+  if (world.now - quietSince < ASK_AFTER_SILENCE_MS) return WAIT;
+  // Not sure once: that is asked again. After the second time the power comes first, as always.
+  const unsure = known.unsureAt.length;
+  return ask(unsure > 0 && unsure < MAX_UNSURE ? "neighbours" : "power");
 }
 
 interface CheckTalk {

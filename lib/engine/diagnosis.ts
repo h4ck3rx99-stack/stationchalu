@@ -143,6 +143,16 @@ function checkAnswers(world: World, view: CaseView, since: number): AnswerObserv
   );
 }
 
+/** What the partner said about power at the neighbours when asked during a wait for power. */
+function neighbourReplies(world: World, view: CaseView): AnswerObservation[] {
+  const since = powerBack(world, view)?.seq ?? episodeStart(view);
+  return world.events.flatMap((event) =>
+    event.type === "power_question_closed" && event.caseId === view.caseId && event.seq > since && event.actor === "partner" && event.about === "neighbours"
+      ? [{ kind: "answer", caseId: view.caseId, checkId: "check_neighbour_power", slot: null, answer: event.outcome, detail: null, observedAtSimTime: event.simTime }]
+      : [],
+  );
+}
+
 /** The swap checks of the present trouble. The last one may still wait for its answer. */
 function swapAsks(world: World, view: CaseView): readonly Ask[] {
   const since = stateChanges(view).findLast((change) => change.to === "REOPENED")?.simTime ?? 0;
@@ -218,14 +228,15 @@ async function currentAnswers(world: World, view: CaseView): Promise<AnswerObser
   return kept;
 }
 
-/** What the partner said in a check about power at the neighbours, since the supply went. Oldest first. */
+/** What the partner said about power at the neighbours, in a check or a wait, since the supply went. Oldest first. */
 export async function saidOfNeighbours(world: World, view: CaseView): Promise<readonly AnswerObservation[]> {
   const began = stateChanges(view).at(-1)?.simTime ?? world.now;
+  const inChecks = checkAnswers(world, view, powerBack(world, view)?.seq ?? episodeStart(view)).filter((each) => each.checkId === "check_neighbour_power");
   const said: AnswerObservation[] = [];
-  for (const each of answers(world, view)) {
-    if (each.checkId === "check_neighbour_power" && !(await hadPower(world, each.observedAtSimTime, began))) said.push(each);
+  for (const each of [...inChecks, ...neighbourReplies(world, view)]) {
+    if (!(await hadPower(world, each.observedAtSimTime, began))) said.push(each);
   }
-  return said;
+  return said.sort((a, b) => a.observedAtSimTime - b.observedAtSimTime);
 }
 
 /** The station had supply when this verification began, and has none now. */
@@ -244,15 +255,33 @@ export async function clearPowerCut(world: World, view: CaseView): Promise<boole
   return top?.causeId === "C1" && top.probability >= C1_WAIT_MIN_PROBABILITY;
 }
 
+/**
+ * The partner says that the station has no power and the neighbours do, and
+ * nothing comes from the station. The reading that began the wait showed no
+ * supply, and that is still what is known. Null in every other case.
+ */
+async function lastWordOfATrip(world: World, view: CaseView, said: readonly AnswerObservation[]): Promise<StationReading | null> {
+  const began = stateChanges(view).findLast((change) => change.to === "WAITING_POWER");
+  if (began === undefined || said.at(-1)?.answer !== "yes" || (await world.reading()).supplyPresent !== null) return null;
+  const last = await world.before(began.seq).reading();
+  // The link is what is lost since then.
+  return last.supplyPresent === false ? { ...last, networkUp: false } : null;
+}
+
 /** Ranks the causes on readings taken now. */
 function rankNow(world: World, view: CaseView): Promise<readonly DiagnosedCause[]> {
   return world.once(`rank ${view.caseId}`, async () => {
     const open = swapAsks(world, view).findLast((ask) => ask.answerSeq === null);
+    const replies = new Set(neighbourReplies(world, view).map((each) => each.observedAtSimTime));
+    // From a wait for power. The ones from checks are among the current answers already.
+    const said = replies.size === 0 ? [] : (await saidOfNeighbours(world, view)).filter((each) => replies.has(each.observedAtSimTime));
+    const trip = await lastWordOfATrip(world, view, said);
+    const history = await diagnosisHistory(world, view);
     return rank({
-      reading: await world.reading(),
-      history: await diagnosisHistory(world, view),
+      reading: trip ?? (await world.reading()),
+      history: trip === null ? history : history.filter((each) => each.readAt <= trip.readAt),
       affectedSlots: view.affectedSlots,
-      answers: await currentAnswers(world, view),
+      answers: [...(await currentAnswers(world, view)), ...said],
       failedFixes: failedFixes(view),
       ...(open === undefined ? {} : { pendingSwapAskedAt: open.askedAt }),
     });
@@ -262,15 +291,16 @@ function rankNow(world: World, view: CaseView): Promise<readonly DiagnosedCause[
 const STILL_DIAGNOSING: readonly CaseState[] = ["REPORTED", "DIAGNOSING", "REOPENED"];
 
 /**
- * The move to a technician out of a check or a wait for power, if the station
- * was silent then.
+ * The move to a technician out of a check, if the station was silent then, or
+ * out of a wait for power that had not ended.
  * What had been wrong before is no longer the first problem: this technician
  * must be one who can bring the station back.
  */
-async function calledInSilence(world: World, changes: readonly StateChange[]): Promise<StateChange | undefined> {
+async function calledToBringItBack(world: World, changes: readonly StateChange[]): Promise<StateChange | undefined> {
   const last = changes.findLast((change) => change.to === "TECHNICIAN" || change.to === "DIAGNOSING");
   if (last?.to !== "TECHNICIAN" || (last.from !== "VERIFYING" && last.from !== "WAITING_POWER")) return undefined;
-  const { lastSeen, readAt } = await world.readingAt(last.simTime);
+  const { lastSeen, readAt, supplyPresent } = await world.readingAt(last.simTime);
+  if (last.from === "WAITING_POWER" && supplyPresent === false) return last;
   return lastSeen === null || readAt - lastSeen > THRESHOLDS.staleAfterMs ? last : undefined;
 }
 
@@ -282,7 +312,7 @@ export async function ranking(world: World, view: CaseView): Promise<readonly Di
   if (STILL_DIAGNOSING.includes(view.state)) return rankNow(world, view);
   const changes = stateChanges(view);
   const decided =
-    (await calledInSilence(world, changes)) ??
+    (await calledToBringItBack(world, changes)) ??
     changes.findLast((change) => STILL_DIAGNOSING.includes(change.from) || change.to === "WAITING_POWER");
   if (decided === undefined) return rankNow(world, view);
   const key = `${view.caseId}@${decided.seq}`;
@@ -489,7 +519,8 @@ export async function nextStep(world: World, view: CaseView): Promise<NextStep> 
   }
 
   // Whether the area has power was answered a moment ago.
-  const known = powerBack(world, view) === null ? null : "check_neighbour_power";
+  const answered = powerBack(world, view) !== null || neighbourReplies(world, view).at(-1)?.answer === "yes";
+  const known = answered ? "check_neighbour_power" : null;
   const allowed = (await permissions(world, view)).filter((each) => each.allowed && each.check.id !== known).map((each) => each.check);
   const asked = askedChecks(world, view);
   const next = nextCheck(causes, allowed, asked);

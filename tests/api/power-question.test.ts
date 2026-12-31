@@ -55,14 +55,21 @@ describe.each([1, 10, 60])("a wait for power without readings, at x%i", (speed) 
     const { b, state } = await silence();
     let now = theCase(state);
     const ids = new Set<string | null>();
+    const neighbours: number[] = [];
     for (let i = 0; i < 4; i += 1) {
       ids.add(asked(await b.state()));
       now = theCase(await b.do(answerPower(now, answer)));
+      // They were dark when it began. After half an hour that is asked again.
+      if (now.power?.question?.about === "neighbours") {
+        neighbours.push(i);
+        now = theCase(await b.do(answerPower(now, "no")));
+      }
       expect(phoneScreen(now)).toBe("waiting_power");
       expect(asked(await pass(b, 9))).toBeNull();
       now = theCase(await untilAsked(b));
     }
     expect(ids.size).toBe(4);
+    expect(neighbours).toHaveLength(1);
     expect(await b.state()).toMatchObject({ jobCards: [], cases: [{ state: "WAITING_POWER" }] });
   });
 

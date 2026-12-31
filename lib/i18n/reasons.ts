@@ -97,7 +97,7 @@ export const REASONS: Readonly<Record<string, Wording>> = {
   hazard_open: HAZARD_FIRST,
   question_changed: { hi: "सवाल बदल गया है। कृपया फिर से देखिए।", en: "The question has changed. Please look again." },
   power_question_open: { hi: "पहले बताइए, क्या बिजली वापस आ गई है?", en: "First tell us: is the power back?" },
-  neighbour_question_open: { hi: "पहले बताइए, क्या आस-पास की दुकानों में बिजली आ रही है?", en: "First tell us: do the neighbouring shops have power?" },
+  neighbour_question_open: { hi: "पहले बताइए, क्या आपके पास वाली दुकानों या घरों में बिजली है?", en: "First tell us: do the shops or houses next to you have power?" },
   power_question_over: { hi: "अब इस सवाल की ज़रूरत नहीं है। कृपया फिर से देखिए।", en: "This question is not needed any more. Please look again." },
   too_soon: { hi: "कृपया पूरी सूची पढ़कर जवाब दीजिए।", en: "Please read the whole list, then answer." },
   not_asked: { hi: "अभी यह सवाल नहीं पूछा गया है।", en: "This question is not open any more." },

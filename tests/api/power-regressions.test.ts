@@ -95,14 +95,21 @@ describe.each([1, 10, 60])("at x%i", (speed) => {
       expect((await b.state()).jobCards).toHaveLength(1);
     });
 
-    it("not sure about the neighbours: asked once more after 10 minutes, then a technician", async () => {
+    // Until T12c this sent a technician. Now a person at operations decides, and the case is still never forgotten.
+    it("not sure about the neighbours: asked once more after 10 minutes, then operations have to decide", async () => {
       const b = await tripped();
       const asked = await say(b, await untilAsked(b, "power"), "no");
       expect(question(await say(b, asked, "not_sure"))).toBeNull();
       expect(question(await pass(b, 9))).toBeNull();
-      const sent = await say(b, await untilAsked(b, "neighbours"), "not_sure");
-      expect(sent.jobCards).toHaveLength(1);
-      expect(texts(sent)).toContain("The cause of the power loss is not confirmed.");
+      const flagged = await say(b, await untilAsked(b, "neighbours"), "not_sure");
+      expect(flagged.jobCards).toEqual([]);
+      expect(theCase(flagged).needsDecision).toEqual({ since: flagged.clock.simTime });
+      // And it is still asked every 10 minutes: silence from here on sends a technician.
+      await untilAsked(b, "power");
+      later(POWER_ANSWER_REAL_MS + SECOND);
+      await b.state();
+      later(POWER_ANSWER_REAL_MS + SECOND);
+      expect((await b.state()).jobCards).toHaveLength(1);
     });
 
     it("not sure about the neighbours in the check already counts as the first time", async () => {
@@ -113,7 +120,10 @@ describe.each([1, 10, 60])("at x%i", (speed) => {
         state = await b.do({ type: "answer_check", checkId: id, answer: "not_sure" });
       }
       expect(theCase(state).state).toBe("WAITING_POWER");
-      expect((await say(b, await untilAsked(b, "neighbours"), "not_sure")).jobCards).toHaveLength(1);
+      expect(theCase(state).needsDecision).toBeNull();
+      const flagged = await say(b, await untilAsked(b, "neighbours"), "not_sure");
+      expect(theCase(flagged).needsDecision).not.toBeNull();
+      expect(flagged.jobCards).toEqual([]);
     });
 
     it("the neighbours are dark too: waits, asks about the power every 10 minutes, and sends nobody", async () => {

@@ -44,7 +44,7 @@ import { faultsInPlace, type FaultInPlace } from "./facts";
 import { actionsForPartner, technicianIsHere, withText, type ShownAction } from "./handling";
 import { cannotVerify, conditionStates, factsOnly, failureReason, resultReason, type ConditionState, type Reason } from "./reasons";
 import { activeJob, jobs, technicians } from "./jobs";
-import { openPowerQuestion, saidPowerIsBack, topic } from "./power";
+import { needsDecisionSince, openPowerQuestion, saidPowerIsBack, topic } from "./power";
 import { stations, traffic } from "./rerouting";
 import { HOME_STATION_ID } from "./scenario";
 import type { Storage } from "../db";
@@ -132,6 +132,8 @@ export interface CaseStateView {
     /** `station`: the partner says that the power is back, so the station has a moment to start. */
     readonly waitingFor: "power" | "station";
   } | null;
+  /** Set while a person at operations has to decide: the partner cannot tell whether it is an area power cut. Simulated time. */
+  readonly needsDecision: { readonly since: number } | null;
   /** Most likely first. */
   readonly ranking: readonly CauseState[];
   /** The one thing the partner is asked now, or null. */
@@ -377,6 +379,7 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
   const failedGate = view.timeline.findLast(({ event }) => event.type === "gate_result" && !event.result.passed)?.event;
   const currentCheck = pending === null || paused ? null : (await ifStillSafe(world, view, pending)).check;
   const partnerFix = fix === null || paused ? null : (await ifAllowed(world, view, fix)).check;
+  const undecidedSince = await needsDecisionSince(world, view);
   const needsTechnician = (view.state === "TECHNICIAN" || view.state === "HAZARD") && activeJob(world, view) === undefined;
   return {
     id: view.caseId,
@@ -402,6 +405,7 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
     },
     paused,
     power: await powerState(world, view, paused),
+    needsDecision: undecidedSince === null ? null : { since: undecidedSince },
     ranking: explain(await ranking(world, view)),
     currentCheck,
     questionId: currentCheck === null && partnerFix === null ? null : openQuestion(world, view),
