@@ -1,4 +1,5 @@
-import { expect, vi } from "vitest";
+import { readFile } from "node:fs/promises";
+import { expect, inject, vi } from "vitest";
 import type { AppState, CaseStateView } from "../../lib/engine";
 import { setDb } from "../../lib/db";
 import { pgliteClient } from "../../lib/db/pglite";
@@ -19,7 +20,7 @@ export async function startServer(): Promise<Db> {
   vi.stubEnv("LLM_PROVIDER", "");
   // Never a real one, whatever this machine has set.
   vi.stubEnv("DATABASE_URL", "");
-  const db = createDb(await pgliteClient(), "memory");
+  const db = createDb(await pgliteClient(undefined, new Blob([await readFile(inject("emptyDatabase"))])), "memory");
   await db.migrate();
   setDb(db);
   return db;

@@ -11,6 +11,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.{ts,tsx}"],
     environment: "node",
+    globalSetup: "tests/setup/empty-database.ts",
     maxWorkers: Math.max(1, Math.min(MAX_WORKERS, availableParallelism() - 1)),
   },
 });
