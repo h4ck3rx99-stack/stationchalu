@@ -58,7 +58,7 @@ test("says when it is offline, and goes on by itself", async ({ page, context })
   await expect(page.getByTestId("offline")).toHaveCount(0);
 });
 
-test("asks about once a second with the ETag, and not at all while hidden", async ({ page }) => {
+test("asks every 1.5 seconds with the ETag while something is open, rarely otherwise, and not at all while hidden", async ({ page }) => {
   const asked: (string | undefined)[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith("/api/state")) asked.push(request.headers()["if-none-match"]);
@@ -67,6 +67,12 @@ test("asks about once a second with the ETag, and not at all while hidden", asyn
   await page.waitForTimeout(1_500);
   asked.length = 0;
   await page.waitForTimeout(3_200);
+  expect(asked.length).toBeLessThanOrEqual(1);
+
+  await breakSlot(page);
+  await expectScreen(page, "check");
+  asked.length = 0;
+  await page.waitForTimeout(4_800);
   expect(asked.length).toBeGreaterThanOrEqual(2);
   expect(asked.length).toBeLessThanOrEqual(4);
   expect(asked.every((tag) => tag !== undefined)).toBe(true);

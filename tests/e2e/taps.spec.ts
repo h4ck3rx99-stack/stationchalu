@@ -275,6 +275,9 @@ test("notices go when they no longer apply", async ({ page, context }) => {
 
 test("readings are shown as old after 3 seconds without news", async ({ page }) => {
   await open(page);
+  // With nothing open it asks only every 10 seconds, so there has to be something.
+  await breakSlot(page);
+  await expectScreen(page, "check");
   await expect(page.getByTestId("old")).toHaveCount(0);
   // The network hangs: no answer and no error.
   await page.route("**/api/state", () => undefined);
