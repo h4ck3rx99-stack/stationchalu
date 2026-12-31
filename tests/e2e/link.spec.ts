@@ -26,7 +26,6 @@ test("when the data goes, no old reading stays, and what was typed is there afte
 });
 
 test("the advice for a danger stays when the data goes, also over a reload, on every page", async ({ page, context }) => {
-  test.setTimeout(60_000);
   await open(page, PHONE);
   await report(page, "धुआँ निकल रहा है");
   await expectScreen(page, "hazard");
@@ -38,14 +37,15 @@ test("the advice for a danger stays when the data goes, also over a reload, on e
     await loaded;
     await databaseGone(each);
     const advice = each.getByTestId("outage-danger");
-    await expect(advice).toBeVisible({ timeout: 10_000 });
+    await expect(advice).toBeVisible();
     for (const words of ["सभी लोग स्टेशन से दूर जाएं", "Move everyone away from the station", "किसी भी चीज़ को हाथ न लगाएं", "Do not touch anything", HAZARD_TECHNICIAN.hi, HAZARD_TECHNICIAN.en]) await expect(advice).toContainText(words);
     await expect(advice.getByRole("link")).toHaveAttribute("href", "tel:112");
     await expect(advice.getByRole("link")).toBeInViewport();
     await expectNoSidewaysScroll(each);
     await expectAccessible(each);
     await each.reload();
-    await expect(advice).toBeVisible({ timeout: 15_000 });
+    // It says "Waking up..." for 10 seconds first.
+    await expect(advice).toBeVisible({ timeout: 12_000 });
     await expect(advice).toContainText(HAZARD_TECHNICIAN.hi);
     await expect(advice).toContainText(HAZARD_TECHNICIAN.en);
   }));

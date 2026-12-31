@@ -10,7 +10,8 @@ const input = { source, sourceSha256: "0".repeat(64), seeds: 50, attacks, diagno
 
 describe("evaluation harness", () => {
   it("gives the same report for the same input", () => {
-    expect(report(input)).toBe(report(input));
+    // Two runs of everything: one here, and the one above.
+    expect(report(input)).toBe(report(input, outcomes));
   });
 
   it("runs every category through without an error", () => {

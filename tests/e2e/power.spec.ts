@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { HI, LAPTOP, PHONE, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report, settled } from "./helpers";
+import { HI, LAPTOP, PHONE, breakSlot, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report, settled } from "./helpers";
 
 const post = (page: Page, body: Record<string, unknown>): Promise<number> =>
   page.evaluate((command) => fetch("/api/command", {
@@ -8,17 +8,17 @@ const post = (page: Page, body: Record<string, unknown>): Promise<number> =>
 
 /** A confirmed power cut with the router down, at the highest speed: 10 silent minutes take 10 seconds. */
 async function askedAboutPower(page: Page): Promise<void> {
-  // Up to 10 seconds until a calm screen asks again, 10 for the silence, and then the test itself.
-  test.setTimeout(60_000);
-  await post(page, { type: "inject_fault", causeId: "C1" });
+  // On the page itself, so that it knows at once: a calm screen asks every 10 seconds only.
+  await breakSlot(page, "Power cut in the area", null);
+  await goTo(page, "Partner");
+  await expectScreen(page, "check");
   for (let i = 0; i < 4; i += 1) {
     const check = await page.evaluate(() => fetch("/api/state").then((response) => response.json())
       .then((state) => state.cases[0]?.currentCheck?.id ?? null)) as string | null;
     if (check === null) break;
     await post(page, { type: "answer_check", checkId: check, answer: check === "check_neighbour_power" ? "no" : "not_sure" });
   }
-  // Nothing was open when these commands went past the screen, and then it asks every 10 seconds only.
-  await expectScreen(page, "waiting_power", 15_000);
+  await expectScreen(page, "waiting_power");
   await post(page, { type: "set_speed", speed: 60 });
   await post(page, { type: "inject_fault", causeId: "C10" });
   await expectScreen(page, "power_question", 20_000);
@@ -91,7 +91,7 @@ test("Fixed is no answer to the question about the power, and a typed yes is", a
 
 test("a trip looks like a power cut: after No the neighbours are asked about, with the stored picture, and a technician goes", async ({ page }) => {
   await open(page, PHONE);
-  await post(page, { type: "report", text: "slot 3 charge nahi ho raha" });
+  await report(page, "slot 3 charge nahi ho raha");
   await expectScreen(page, "check");
   await post(page, { type: "inject_fault", causeId: "C2" });
   await post(page, { type: "set_speed", speed: 60 });

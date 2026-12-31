@@ -178,8 +178,9 @@ test("an old refusal is not shown as the current fault", async ({ page }) => {
   await button(page, "Repair: Charger failed").click();
   // Nobody answers anything: the case is still open, but slot 3 charges again.
   await expect(page.getByTestId("slot-3")).toContainText("Charging");
-  // Half a simulated minute of good readings is 3 seconds here, seen by a screen that asks every 1.5.
-  await expect(phone(page)).not.toContainText("करंट नहीं आ रहा है", { timeout: 8_000 });
+  // Half a simulated minute of good readings is 3 seconds here. A screen that asks every 1.5 seconds sees the first
+  // of them up to 1.5 late, and the last one too.
+  await expect(phone(page)).not.toContainText("करंट नहीं आ रहा है", { timeout: 7_000 });
   await expect(page.getByTestId("condition-charging_current_above_threshold")).toHaveAttribute("data-status", "idle");
   await expect(page.getByTestId("refused-line")).toContainText(/Refused at \d:\d\d:\d\d/);
   await expect(page.getByTestId("refused-line")).toHaveAttribute("data-past", "true");

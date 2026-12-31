@@ -86,7 +86,7 @@ test("rerouted drivers are on the map and in the list, and the danger is on top"
   await settled(page);
   await button(page, HI.callTechnician).click();
   // With nothing open, a screen asks every 10 seconds only.
-  await expect(ops.getByTestId("ops-case-1")).toContainText("Technician 1 is on the way", { timeout: 15_000 });
+  await expect(ops.getByTestId("ops-case-1")).toContainText("Technician 1 is on the way", { timeout: 12_000 });
   for (const driver of ["a", "b"]) {
     const line = ops.getByTestId(`driver-sim-driver-${driver}`);
     await expect(line).toHaveAttribute("data-status", "rerouted");
