@@ -15,7 +15,8 @@ async function askedAboutPower(page: Page): Promise<void> {
     if (check === null) break;
     await post(page, { type: "answer_check", checkId: check, answer: check === "check_neighbour_power" ? "no" : "not_sure" });
   }
-  await expectScreen(page, "waiting_power");
+  // Nothing was open when these commands went past the screen, and then it asks every 10 seconds only.
+  await expectScreen(page, "waiting_power", 15_000);
   await post(page, { type: "set_speed", speed: 60 });
   await post(page, { type: "inject_fault", causeId: "C10" });
   await expectScreen(page, "power_question", 20_000);
