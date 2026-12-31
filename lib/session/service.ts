@@ -14,6 +14,7 @@ import {
   openingEvents,
   partnerSeen,
   raiseHazards,
+  showAgain,
   toRow,
   type AppState,
   type EngineCommand,
@@ -107,6 +108,8 @@ export interface Asked {
   readonly command: EngineCommand | null;
   /** Hazard words anywhere in the request, valid or not. */
   readonly words: HazardWords | null;
+  /** The first request of a screen that was paused or hidden, or has just been opened. */
+  readonly cameBack: boolean;
 }
 
 /** Runs one command. If it is refused or impossible, the world is as it was before. */
@@ -139,7 +142,7 @@ async function tryCommand(world: World, command: EngineCommand, words: HazardWor
  * Otherwise everything is decided again on the new log, so that two requests
  * can never both apply the same due thing.
  */
-async function update(id: string, { command, words }: Asked): Promise<{ entry: Remembered; outcome: Outcome | null } | null> {
+async function update(id: string, { command, words, cameBack }: Asked): Promise<{ entry: Remembered; outcome: Outcome | null } | null> {
   const db = await getDb();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const loaded = await load(id);
@@ -150,12 +153,14 @@ async function update(id: string, { command, words }: Asked): Promise<{ entry: R
     const { settled } = entry;
     const nothingDue =
       settled !== null && settled.seq === lastSeq(entry.events) && settled.tick === tickOf(now) && now < settled.until;
-    if (nothingDue && command === null && words === null) return { entry, outcome: null };
+    if (nothingDue && command === null && words === null && !cameBack) return { entry, outcome: null };
 
     const world = new World(id, entry.events, now, serverNow, entry.memory);
     let outcome: Outcome | null = null;
     try {
-      if (!nothingDue) await advance(world);
+      // First of all, or a message that ran out unseen would count.
+      if (cameBack && world.events.length < MAX_EVENTS_PER_SESSION - RESERVED_EVENTS) await showAgain(world);
+      if (!nothingDue || world.added.length > 0) await advance(world);
       if (command !== null) outcome = await tryCommand(world, command, words);
       // Whatever became of the command, and however full the session is.
       if (words !== null) raiseHazards(world, words, outcome?.ok ? (outcome.caseId ?? null) : null);

@@ -70,6 +70,10 @@ export class Browser {
     }
     return state;
   }
+  /** The first request of a screen that was paused or hidden, or has just been opened. */
+  async comeBack(): Promise<AppState> {
+    return (await (await this.getRaw({ "x-came-back": "1" })).json()) as AppState;
+  }
   async postRaw(body: unknown, headers: Record<string, string> = { "content-type": "application/json" }): Promise<Response> {
     const response = await POST(
       new Request(`${URL_BASE}/api/command`, {

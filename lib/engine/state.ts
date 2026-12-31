@@ -257,6 +257,8 @@ function describe(event: LogEvent): string {
       return `${event.why === "unconfirmed" ? "No supply" : "No readings"}. Asked the partner whether the power is back.`;
     case "partner_seen":
       return "The partner is there. The time to answer starts again.";
+    case "message_shown_again":
+      return "The question is on the screen again. The time to answer starts again.";
     case "check_message":
       return event.message === 1 ? "No readings. Waiting for the answer to the check." : "No answer to the check. Asked again.";
     case "power_question_closed":

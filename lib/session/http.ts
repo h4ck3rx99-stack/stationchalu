@@ -8,7 +8,10 @@ export const SESSION_COOKIE = "stationchalu_session";
 /** The code for a missing or silent database. The screens know it. */
 export const DATA_UNREACHABLE = "data_unreachable";
 const MAX_BODY_BYTES = 8_000;
-const NOTHING_ASKED = { command: null, words: null } as const;
+const NOTHING_ASKED = { command: null, words: null, cameBack: false } as const;
+/** Sent by a screen with its first request after a pause. */
+export const CAME_BACK_HEADER = "X-Came-Back";
+const cameBack = (request: Request): boolean => request.headers.get(CAME_BACK_HEADER) === "1";
 
 export interface ApiError {
   readonly code: string;
@@ -83,7 +86,7 @@ export function handleState(request: Request): Promise<Response> {
       if (sameTag(request, view.etag)) return new Response(null, { status: 304, headers });
       return Response.json(await view.state(), { headers });
     };
-    return (await withSession(sessionId(request), NOTHING_ASKED, answer)) ?? openNew(answer);
+    return (await withSession(sessionId(request), { ...NOTHING_ASKED, cameBack: cameBack(request) }, answer)) ?? openNew(answer);
   });
 }
 
@@ -114,7 +117,7 @@ async function readBody(request: Request): Promise<{ text: string; cut: boolean 
  */
 async function failWithWords(id: string | null, words: HazardWords | null, status: number, code: string, message: string): Promise<Response> {
   if (words === null) return fail(status, code, message);
-  const response = await withSession(id, { command: null, words }, async (view) => {
+  const response = await withSession(id, { ...NOTHING_ASKED, words }, async (view) => {
     const reply: CommandReply = { ok: false, notice: null, reason: null, error: { code, message }, state: await view.state() };
     return Response.json(reply, { status, headers: { ...HEADERS, ETag: view.etag } });
   });
@@ -157,7 +160,7 @@ export function handleCommand(request: Request): Promise<Response> {
       return response;
     }
 
-    const response = await withSession(id, { command, words }, async (view, outcome) => {
+    const response = await withSession(id, { command, words, cameBack: cameBack(request) }, async (view, outcome) => {
       const refused = outcome !== null && !outcome.ok;
       const reply: CommandReply = {
         ok: !refused,
