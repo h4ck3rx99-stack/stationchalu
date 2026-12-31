@@ -113,7 +113,7 @@ export interface CaseStateView {
     /** Server time at which no answer counts as a hazard. */
     readonly deadlineServerTime: number | null;
     /** Names the open danger question. Send it back with the answer. */
-    readonly questionId: number | null;
+    readonly questionId: string | null;
   };
   /** True while a hazard somewhere at the station stops all checks. */
   readonly paused: boolean;
@@ -122,7 +122,7 @@ export interface CaseStateView {
   /** The one thing the partner is asked now, or null. */
   readonly currentCheck: CheckDefinition | null;
   /** Names the check or fix step that is shown. Send it back with the answer: a repeat has another id. */
-  readonly questionId: number | null;
+  readonly questionId: string | null;
   /** Why this check is asked a second time, or null. */
   readonly checkFollowUp: SwapFollowUp | null;
   /** Say this with the check or the fix: which battery to use. */
@@ -334,12 +334,12 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
         view.hazardDeadline === null
           ? null
           : clock.anchorServerTime + Math.ceil((view.hazardDeadline - clock.anchorSimTime) / clock.speed),
-      questionId: openDangerQuestion(view),
+      questionId: openDangerQuestion(world, view),
     },
     paused,
     ranking: explain(await ranking(world, view)),
     currentCheck,
-    questionId: currentCheck === null && partnerFix === null ? null : openQuestion(view),
+    questionId: currentCheck === null && partnerFix === null ? null : openQuestion(world, view),
     checkFollowUp: currentCheck === null ? null : followUp(world, view),
     checkHint: [currentCheck, partnerFix].some((each) => each?.id === "put_good_battery_in_bad_slot") ? TEST_BATTERY_HINT : null,
     partnerFix,

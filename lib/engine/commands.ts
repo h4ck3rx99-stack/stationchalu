@@ -38,10 +38,10 @@ export type EngineCommand =
       readonly answer: string;
       readonly detail: string | null;
       /** The `questionId` this answers, or null from a client that does not say. */
-      readonly questionId: number | null;
+      readonly questionId: string | null;
     }
   /** `answer` is yes, not_sure, no, or the id of an item in the list, which means yes. */
-  | { readonly type: "answer_hazard_question"; readonly caseId: string | null; readonly answer: string; readonly questionId: number | null }
+  | { readonly type: "answer_hazard_question"; readonly caseId: string | null; readonly answer: string; readonly questionId: string | null }
   | { readonly type: "say_fixed"; readonly caseId: string | null }
   | { readonly type: "request_technician"; readonly caseId: string | null }
   | { readonly type: "technician_arrive"; readonly caseId: string | null }
@@ -134,7 +134,7 @@ async function answerCheck(world: World, command: Extract<EngineCommand, { type:
   if (!CHECKS[command.checkId].answers.some((option) => option.id === command.answer)) {
     return refuse("bad_answer", "This is not one of the answers to this check.");
   }
-  if (command.questionId !== null && command.questionId !== openQuestion(view)) return questionChanged;
+  if (command.questionId !== null && command.questionId !== openQuestion(world, view)) return questionChanged;
   const slot = await focusSlot(world, view);
   const { checkId, answer, detail } = command;
   if (view.state === "PARTNER_FIX" && fixCheck(view.actingCause) === checkId) {
@@ -189,7 +189,7 @@ function lateDanger(world: World, seen: CaseView, answer: string): Outcome {
 function answerHazard(world: World, command: Extract<EngineCommand, { type: "answer_hazard_question" }>): Outcome {
   const view = pickCase(world, command.caseId, (each) => each.hazardStatus === "asking");
   if (view === undefined) return noCase;
-  if (command.questionId !== null && command.questionId !== openDangerQuestion(view)) {
+  if (command.questionId !== null && command.questionId !== openDangerQuestion(world, view)) {
     // Only "no" can clear a danger, so only "no" depends on the question it was given to.
     return command.answer === "no" ? questionChanged : lateDanger(world, view, command.answer);
   }

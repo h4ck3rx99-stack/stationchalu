@@ -31,7 +31,7 @@ async function expectChanged(tab: Browser, command: Record<string, unknown>): Pr
   expect(reply.state).toEqual(before);
   return reply.state;
 }
-const questionOf = (view: CaseStateView): number => {
+const questionOf = (view: CaseStateView): string => {
   if (view.questionId === null) throw new Error("no open question");
   return view.questionId;
 };
@@ -110,13 +110,45 @@ describe("an answer to a check says which question it is for", () => {
     expect(theCase(reply.state)).toMatchObject({ state: "HAZARD", hazard: { status: "active" } });
   });
 
-  it("the id is optional, and must be a number", async () => {
+  it("the id is optional, and must be a short text", async () => {
     const [a] = await twoTabs();
     await a.do({ type: "inject_fault", causeId: "C4", slot: 3 });
-    for (const questionId of ["12", 0, -1, 1.5, {}]) {
+    for (const questionId of [12, 0, true, {}, "x".repeat(41)]) {
       expect((await a.postRaw({ type: "answer_check", checkId: PUT, answer: "charges", questionId })).status).toBe(400);
     }
     expect((await a.send({ type: "answer_check", checkId: PUT, answer: "does_not_charge" })).ok).toBe(true);
+  });
+});
+
+describe("after a reset, everything happens again in the same order, but no id comes back", () => {
+  /** Both tabs share the cookie, so after the reset the old tab speaks to the new session. */
+  const reset = async (a: Browser, b: Browser): Promise<void> => {
+    await a.do({ type: "reset_session" });
+    b.cookie = a.cookie;
+    later(MINUTE + 777);
+  };
+
+  it("an old No does not clear the danger question of the new session, and an old yes counts", async () => {
+    const [a, b] = await twoTabs();
+    const old = theCase(await a.do({ type: "report", text: UNCLEAR, slot: 3 }));
+    await reset(a, b);
+    const now = theCase(await a.do({ type: "report", text: UNCLEAR, slot: 3 }));
+    expect(now.timeline.at(-1)?.seq).toBe(old.timeline.at(-1)?.seq);
+    expect(now.hazard.questionId).not.toBe(old.hazard.questionId);
+    later(3 * SECOND);
+    const state = await expectChanged(b, answerDanger(old, "no"));
+    expect(theCase(state).hazard).toMatchObject({ status: "asking", questionId: now.hazard.questionId });
+    expect(theCase(await b.do(answerDanger(old, "yes"))).state).toBe("HAZARD");
+  });
+
+  it("an old answer to a check does not count for the same check of the new session", async () => {
+    const [a, b] = await twoTabs();
+    const old = theCase(await a.do({ type: "inject_fault", causeId: "C4", slot: 3 }));
+    await reset(a, b);
+    const now = theCase(await a.do({ type: "inject_fault", causeId: "C4", slot: 3 }));
+    expect(now.currentCheck?.id).toBe(old.currentCheck?.id);
+    await expectChanged(b, answerCheck(old, PUT, "charges"));
+    expect((await b.send(answerCheck(now, PUT, "does_not_charge"))).ok).toBe(true);
   });
 });
 

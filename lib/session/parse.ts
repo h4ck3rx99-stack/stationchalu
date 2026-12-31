@@ -53,9 +53,6 @@ class Fields {
     }
     return value;
   }
-  optionalWhole(name: string, min: number, max: number): number | null {
-    return this.missing(name) ? null : this.whole(name, min, max);
-  }
   refuseTheRest(): void {
     const extra = Object.keys(this.body).filter((name) => !this.used.has(name));
     if (extra.length > 0) throw new BadInput(`Unknown field: ${extra.slice(0, 5).map((name) => name.slice(0, 40)).join(", ")}.`);
@@ -64,7 +61,8 @@ class Fields {
 
 const slot = (fields: Fields): SlotNumber => fields.oneOf("slot", SLOT_NUMBERS);
 const optionalSlot = (fields: Fields, name = "slot"): SlotNumber | null => fields.optionalOneOf(name, SLOT_NUMBERS);
-const questionId = (fields: Fields): number | null => fields.optionalWhole("questionId", 1, Number.MAX_SAFE_INTEGER);
+/** Any short text: one that names no open question is refused later, except for a danger answer. */
+const questionId = (fields: Fields): string | null => fields.optionalText("questionId", MAX_ID_LENGTH);
 const caseId = (fields: Fields): string | null => fields.optionalText("caseId", MAX_ID_LENGTH);
 
 const READERS: Readonly<Record<ApiCommand["type"], (fields: Fields) => ApiCommand>> = {
