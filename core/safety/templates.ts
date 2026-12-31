@@ -28,6 +28,18 @@ export const HAZARD_TECHNICIAN_HERE: BilingualText = {
   en: "The technician is here. Stay away until you are told it is safe.",
 };
 
+/** Instead of any line about a technician, while the report of a danger has not reached the server. */
+export const HAZARD_NOT_SENT: BilingualText = {
+  hi: "यह सूचना अभी नहीं पहुंची है। इसे अपने आप फिर भेजा जा रहा है। अभी 112 पर कॉल करें।",
+  en: "This report has not been sent yet. It is being sent again by itself. Call 112 now.",
+};
+
+/** While typed words got no answer, above the question and the list of dangers. */
+export const MESSAGE_NOT_SENT: BilingualText = {
+  hi: "आपका संदेश अभी नहीं पहुंचा है। इसे अपने आप फिर भेजा जाएगा।",
+  en: "Your message has not been sent yet. It will be sent again by itself.",
+};
+
 /** The whole message, with the line about the technician that the screen shows. The voice reads exactly this. */
 export function hazardMessage(technician: BilingualText = HAZARD_TECHNICIAN): BilingualText {
   return { hi: `${HAZARD_WARNING.hi} ${technician.hi}`, en: `${HAZARD_WARNING.en} ${technician.en}` };

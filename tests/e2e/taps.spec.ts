@@ -268,11 +268,16 @@ test("notices go when they no longer apply", async ({ page, context }) => {
   await page.getByRole("textbox", { name: HI.report }).fill("बैटरी चार्ज नहीं हो रही है");
   await settled(page);
   await button(page, HI.send).click();
-  await expect(phone(page).getByRole("status")).toContainText("इंटरनेट नहीं है");
+  await expect(page.getByTestId("outage")).toContainText("इंटरनेट नहीं है");
+  await expect(page.getByTestId("unsent-message")).toContainText("आपका संदेश अभी नहीं पहुंचा है");
   await context.setOffline(false);
+  await expect(page.getByTestId("outage")).toHaveCount(0);
   await expect(phone(page).getByRole("status")).toHaveCount(0);
-  // What was typed is still there to be sent.
-  await expect(page.getByRole("textbox", { name: HI.report })).toHaveValue("बैटरी चार्ज नहीं हो रही है");
+  // What was typed was sent by itself, once, and is not left to be sent again.
+  await expect(phone(page)).not.toHaveAttribute("data-screen", "home");
+  await expect(page.getByRole("textbox", { name: HI.report })).toHaveValue("");
+  const { cases } = (await (await page.request.get("/api/state")).json()) as { cases: { timeline: { type: string }[] }[] };
+  expect(cases.flatMap((each) => each.timeline).filter((each) => each.type === "case_reported")).toHaveLength(1);
 });
 
 test("readings are shown as old after 3 seconds without news", async ({ page }) => {

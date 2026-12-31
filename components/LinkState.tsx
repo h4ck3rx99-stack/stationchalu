@@ -1,40 +1,91 @@
-import type { ReactNode } from "react";
-import { EMERGENCY_NUMBER, HAZARD_TECHNICIAN, HAZARD_TECHNICIAN_HERE } from "../core/safety/templates";
+import { useEffect, useRef, type ReactNode } from "react";
+import {
+  EMERGENCY_NUMBER, HAZARD_ITEMS, HAZARD_NOT_SENT, HAZARD_QUESTION, HAZARD_TECHNICIAN, HAZARD_TECHNICIAN_HERE, MESSAGE_NOT_SENT,
+} from "../core/safety/templates";
 import type { DangerHelp, Snapshot } from "../lib/client/store";
+import { INSTANT, guardTaps } from "../lib/client/taps";
 import { LINK } from "../lib/i18n/link";
 import { PHONE } from "../lib/i18n/phone";
 import { wordsFor, type Words } from "../lib/i18n/reasons";
-import { CallIcon, LeaveIcon, NoTouchIcon, WaitIcon, WarningIcon, WrenchIcon } from "./icons";
+import { CallIcon, HAZARD_ICONS, LeaveIcon, NoTouchIcon, WaitIcon, WarningIcon, WrenchIcon } from "./icons";
 
 const Both = ({ words, gap = "block" }: { words: Words; gap?: "block" | "inline" }) => (
   <><span lang="hi" className={gap}>{words.hi}</span>{" "}<span lang="en" className={gap}>{words.en}</span></>
 );
 
+function Call112({ className }: { className: string }) {
+  return (
+    <a {...INSTANT} href={`tel:${EMERGENCY_NUMBER}`} className={`flex min-h-14 items-center justify-center gap-3 rounded-md px-3 text-xl font-extrabold ${className}`}>
+      <CallIcon className="size-7 shrink-0" /><span><Both words={PHONE.call} gap="inline" /></span></a>
+  );
+}
+
+/** Only stored lines, and only what is known about the technician. */
+const HELP_LINES = { arranging: HAZARD_TECHNICIAN, here: HAZARD_TECHNICIAN_HERE, unsaved: HAZARD_NOT_SENT, asking: null } as const;
+
+function DangerAdvice({ help }: { help: DangerHelp }) {
+  const line = HELP_LINES[help];
+  return (
+    <section role="alert" data-testid="outage-danger" className="bg-brick p-4 text-white">
+      <div className="mx-auto max-w-2xl space-y-3">
+        <h2 className="flex items-center gap-2 text-2xl font-extrabold leading-tight"><WarningIcon className="size-9 shrink-0" /><span><Both words={LINK.danger} /></span></h2>
+        <p className="flex items-center gap-3 text-xl font-bold leading-tight"><LeaveIcon className="size-9 shrink-0" /><span><Both words={PHONE.moveAway} /></span></p>
+        <p className="flex items-center gap-3 text-xl font-bold leading-tight"><NoTouchIcon className="size-9 shrink-0" /><span><Both words={PHONE.touchNothing} /></span></p>
+        {line !== null && <p className="flex items-center gap-3 text-lg font-bold leading-tight">{help === "unsaved" ? <WaitIcon className="size-9 shrink-0" /> : <WrenchIcon className="size-9 shrink-0" />}<span><Both words={line} /></span></p>}
+        <Call112 className="bg-white text-brick focus-visible:outline-white" />
+      </div>
+    </section>
+  );
+}
+
+/** Words that nobody has judged yet. If they speak of a danger, one tap says so, and the number is there already. */
+function UnsentMessage({ onDanger }: { onDanger: (item: Words) => void }) {
+  const panel = useRef<HTMLElement>(null);
+  // It appears under the finger that has just tapped "Send".
+  useEffect(() => (panel.current === null ? undefined : guardTaps(panel.current)), []);
+  return (
+    <section ref={panel} role="alert" data-testid="unsent-message" className="bg-white p-4">
+      <div data-offer="dangers" className="mx-auto max-w-2xl space-y-3">
+        <p className="space-y-1 text-lg font-bold leading-tight"><Both words={MESSAGE_NOT_SENT} /></p>
+        <Call112 className="bg-brick text-white" />
+        <h2 className="space-y-1 text-lg font-bold leading-tight"><Both words={HAZARD_QUESTION} /></h2>
+        <ul className="space-y-1.5">
+          {HAZARD_ITEMS.map((item) => {
+            const Icon = HAZARD_ICONS[item.id] ?? WarningIcon;
+            return (
+              <li key={item.id}><button type="button" onClick={() => onDanger(item)}
+                className="flex min-h-12 w-full items-center gap-3 rounded-md border-2 border-brick bg-white px-3 py-1 text-left font-semibold leading-tight">
+                <Icon className="size-7 shrink-0 text-brick" /><span><Both words={item} /></span></button></li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+/** True when nothing of the page may show: there is no data, or something important has not been sent. */
+export const isCovered = ({ link, unsent }: Snapshot): boolean => link === "unreachable" || unsent !== null;
+
 /** Takes the place of the whole screen: without data, nothing on it may pass for the station as it is. */
-export function Outage({ danger, retrying, onRetry }: { danger: DangerHelp | null; retrying: boolean; onRetry: () => void }) {
+export function Outage({ snapshot, onRetry, onDanger }: { snapshot: Snapshot; onRetry: () => void; onDanger: (item: Words) => void }) {
+  const { danger, link, unsent, retrying, waking } = snapshot;
+  const help = danger ?? (unsent === "danger" ? "unsaved" : null);
+  const why = link === "offline" ? "offline" : link === "unreachable" ? "data_unreachable" : null;
   return (
     <main data-testid="outage" className="min-h-0 flex-1 overflow-y-auto">
-      {danger !== null && (
-        <section role="alert" data-testid="outage-danger" className="bg-brick p-4 text-white">
-          <div className="mx-auto max-w-2xl space-y-3">
-            <h2 className="flex items-center gap-2 text-2xl font-extrabold leading-tight"><WarningIcon className="size-9 shrink-0" /><span><Both words={LINK.danger} /></span></h2>
-            <p className="flex items-center gap-3 text-xl font-bold leading-tight"><LeaveIcon className="size-9 shrink-0" /><span><Both words={PHONE.moveAway} /></span></p>
-            <p className="flex items-center gap-3 text-xl font-bold leading-tight"><NoTouchIcon className="size-9 shrink-0" /><span><Both words={PHONE.touchNothing} /></span></p>
-            {/* Not for a danger that could not be saved: then nobody has been told. */}
-            {danger !== "unsaved" && <p className="flex items-center gap-3 text-lg font-bold leading-tight"><WrenchIcon className="size-9 shrink-0" /><span><Both words={danger === "here" ? HAZARD_TECHNICIAN_HERE : HAZARD_TECHNICIAN} /></span></p>}
-            <a href={`tel:${EMERGENCY_NUMBER}`} className="flex min-h-14 items-center justify-center gap-3 rounded-md bg-white px-3 text-xl font-extrabold text-brick focus-visible:outline-white">
-              <CallIcon className="size-7 shrink-0" /><span><Both words={PHONE.call} gap="inline" /></span></a>
+      {help !== null && <DangerAdvice help={help} />}
+      {help === null && unsent === "message" && <UnsentMessage onDanger={onDanger} />}
+      {(why !== null || waking) && (
+        <section role="alert" className="bg-white p-5">
+          <div className="mx-auto max-w-2xl space-y-4">
+            <p className="space-y-1.5 text-2xl font-bold leading-snug"><Both words={why === null ? LINK.waking : wordsFor(why)} /></p>
+            {why !== null && <button type="button" aria-disabled={retrying || undefined} onClick={() => { if (!retrying) onRetry(); }}
+              className="flex min-h-14 w-full items-center justify-center gap-2 rounded-md bg-marigold px-4 text-xl font-bold hover:brightness-95">
+              {retrying && <WaitIcon className="size-6" />}<span><Both words={retrying ? LINK.trying : LINK.tryAgain} gap="inline" /></span></button>}
           </div>
         </section>
       )}
-      <section role="alert" className="bg-white p-5">
-        <div className="mx-auto max-w-2xl space-y-4">
-          <p className="space-y-1.5 text-2xl font-bold leading-snug"><Both words={wordsFor("data_unreachable")} /></p>
-          <button type="button" aria-disabled={retrying || undefined} onClick={() => { if (!retrying) onRetry(); }}
-            className="flex min-h-14 w-full items-center justify-center gap-2 rounded-md bg-marigold px-4 text-xl font-bold hover:brightness-95">
-            {retrying && <WaitIcon className="size-6" />}<span><Both words={retrying ? LINK.trying : LINK.tryAgain} gap="inline" /></span></button>
-        </div>
-      </section>
     </main>
   );
 }

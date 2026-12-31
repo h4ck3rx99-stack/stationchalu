@@ -168,12 +168,14 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
       ? (reply.reason?.code === "technician_already_sent" ? replyWords(reply) : done)
       // A contradicted "Fixed" has a screen of its own.
       : reply?.error?.code === "still_broken" ? null : replyWords(reply);
-    if (words !== null) setTold({ words, moment, offline: reply === null, refused: reply?.ok !== true });
+    if (words !== null) setTold({ words, moment, offline: reply === null || reply.queued === true, refused: reply?.ok !== true });
     return reply;
   };
   const report = async (words: string): Promise<void> => {
     if (words.trim() === "") return;
     const reply = await act({ type: "report", text: words }, FALLBACK_ACKNOWLEDGEMENTS[0]);
+    // It is sent again by itself, so it must not be there to be sent once more.
+    if (reply?.queued) setText("");
     if (!reply?.ok) return;
     setText("");
     setSaid({ text: words, caseId: reply.state === undefined ? null : (currentCase(reply.state)?.id ?? null) });

@@ -8,7 +8,7 @@ import { LINK } from "../lib/i18n/link";
 import { wordsFor } from "../lib/i18n/reasons";
 import { useNow } from "./hooks";
 import { WaitIcon, WarningIcon } from "./icons";
-import { Away, Outage, Paused, Waking } from "./LinkState";
+import { Away, Outage, Paused, Waking, isCovered } from "./LinkState";
 import { Sending } from "./ui";
 
 const SPEEDS = [1, 5, 10, 30, 60] as const;
@@ -75,7 +75,7 @@ function Notices({ snapshot, old, onReset, onAwayRead }: { snapshot: Snapshot; o
   );
   if (snapshot.paused) return <Paused seen={link === "unreachable" ? null : seen} />;
   // That has the whole screen.
-  if (link === "unreachable") return null;
+  if (isCovered(snapshot)) return null;
   if (link === "offline" || link === "failed") {
     const { hi, en } = wordsFor(link === "offline" ? "offline" : (errorCode ?? "internal"));
     return (
@@ -121,17 +121,17 @@ export function Shell({ here, store, snapshot, old, center, below, children }: {
           <Notices snapshot={snapshot} old={old} onReset={() => void store.send({ type: "reset_session" })} onAwayRead={store.dismissAway} />
         </div>
         {/* The advice for a danger is on the page: this one makes room and covers none of it. */}
-        {snapshot.away !== null && snapshot.danger !== null && !snapshot.paused && snapshot.link !== "unreachable" && <Away compact changes={snapshot.away} onClose={store.dismissAway} />}
-        {below}
-        {snapshot.link === "unreachable" && <Outage danger={snapshot.danger} retrying={snapshot.retrying} onRetry={store.retry} />}
-        {state === null ? snapshot.link !== "unreachable" && (
+        {snapshot.away !== null && snapshot.danger !== null && !snapshot.paused && !isCovered(snapshot) && <Away compact changes={snapshot.away} onClose={store.dismissAway} />}
+        {snapshot.unsent === null && below}
+        {isCovered(snapshot) && <Outage snapshot={snapshot} onRetry={store.retry} onDanger={store.raise} />}
+        {state === null ? !isCovered(snapshot) && (
           <main className="grid flex-1 place-items-center p-6 text-center">
             <p className="max-w-md text-xl leading-snug">Takes a battery-swapping station from a fault report to a verified fix.
               <span className="mt-2 block text-base text-ink-soft" role="status">{snapshot.waking ? <><span lang="hi">{LINK.waking.hi}</span> {LINK.waking.en}</> : snapshot.link === "loading" ? "Opening your own demo station" : "Trying again"}</span></p>
           </main>
         ) : (
           // Hidden and not removed, so that what somebody has typed is still there afterwards.
-          <div className={snapshot.link === "unreachable" ? "hidden" : "contents"}>{children}</div>
+          <div className={isCovered(snapshot) ? "hidden" : "contents"}>{children}</div>
         )}
       </div>
     </Sending>
