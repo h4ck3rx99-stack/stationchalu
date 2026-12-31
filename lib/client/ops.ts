@@ -56,8 +56,9 @@ export function openCases(state: AppState): readonly CaseStateView[] {
 export function downtime(view: Pick<CaseStateView, "openedAt" | "timeline">, now: number): number {
   let total = 0;
   let since: number | null = view.openedAt;
-  for (const { type, simTime } of view.timeline) {
-    if (type === "case_closed" && since !== null) {
+  for (const { type, actor, simTime } of view.timeline) {
+    // The gate writes two things only: the result of a check, and the closing.
+    if (actor === "gate" && type !== "gate_result" && since !== null) {
       total += simTime - since;
       since = null;
     } else if (type === "case_reported" && since === null) {

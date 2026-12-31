@@ -29,11 +29,25 @@ describe("words", () => {
 });
 
 describe("downtime in simulated time", () => {
-  const at = (type: string, simTime: number) => ({ type, simTime, seq: simTime, actor: "system", text: "" });
+  const at = (type: string, simTime: number) => ({ type, simTime, seq: simTime, actor: type === "case_reported" ? "partner" : "gate", text: "" });
   it("runs while the case is open and stops when it closes", () => {
     const timeline = [at("case_reported", 100)];
     expect(downtime({ openedAt: 100, timeline }, 700)).toBe(600);
     expect(downtime({ openedAt: 100, timeline: [...timeline, at("case_closed", 400)] }, 9_000)).toBe(300);
+  });
+  it("goes on after a check that did not pass", () => {
+    expect(downtime({ openedAt: 0, timeline: [at("case_reported", 0), at("gate_result", 200)] }, 500)).toBe(500);
+  });
+  it("stops at a real closing, as the server logs it", async () => {
+    const b = new Browser();
+    await b.state();
+    later(MINUTE);
+    await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    await b.do({ type: "repair", faultId: "fault-1" });
+    await b.do({ type: "say_fixed" });
+    const state = await b.watch(5 * MINUTE, (each) => theCase(each).state === "CLOSED");
+    const view = theCase(state);
+    expect(downtime(view, state.clock.simTime + 60 * MINUTE)).toBe((view.closedAt ?? 0) - view.openedAt);
   });
   it("leaves out the time between closing and opening again, and counts a second report once", () => {
     const timeline = [at("case_reported", 0), at("case_reported", 50), at("case_closed", 200), at("case_reported", 1_000)];
