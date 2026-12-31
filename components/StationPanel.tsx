@@ -163,7 +163,7 @@ function Bench({ state, send }: { state: AppState; send: Send }) {
           ))}
         </ul>
       )}
-      <div className="mt-1.5 grid grid-cols-[1fr_auto_auto_auto] gap-1.5">
+      <div className="mt-1.5 grid grid-cols-2 gap-1.5 lg:grid-cols-[1fr_auto_auto_auto]">
         <select aria-label="Battery to place" className={FIELD} value={battery} onChange={(event) => setBattery(event.target.value as typeof battery)}>
           <option value="partly_charged">Part-charged</option>
           <option value="full">Full</option>
