@@ -10,8 +10,25 @@ const { FALLBACK_GREETINGS, FALLBACK_ACKNOWLEDGEMENTS } = templates;
 const courtesies = [...FALLBACK_GREETINGS, ...FALLBACK_ACKNOWLEDGEMENTS];
 
 describe("stored templates", () => {
+  /** The danger message without its approved last line. */
+  const warning = {
+    hi: HAZARD_MESSAGE.hi.replace(templates.HAZARD_TECHNICIAN.hi, ""),
+    en: HAZARD_MESSAGE.en.replace(templates.HAZARD_TECHNICIAN.en, ""),
+  };
+
+  it("says 'safe' only in the approved line, which the scan for other texts still refuses", () => {
+    for (const { hi, en } of [templates.HAZARD_TECHNICIAN, templates.HAZARD_TECHNICIAN_HERE]) {
+      // Only somebody at the station may say so: a text from the LLM may not even use the word.
+      expect([scanNeverAllowed(hi), scanNeverAllowed(en)]).toEqual(["safety_claim", "safety_claim"]);
+      expect(scanNeverAllowed(hi.split("।")[0])).toBeNull();
+      expect(scanNeverAllowed(en.split(".")[0])).toBeNull();
+      expect(hi).toContain("जब तक आपको सुरक्षित न बताया जाए, दूर रहें।");
+      expect(en).toContain("Stay away until you are told it is safe.");
+    }
+  });
+
   it("passes the never-allowed scan", () => {
-    for (const { hi, en } of [HAZARD_MESSAGE, HAZARD_QUESTION, ...HAZARD_ITEMS, ...HAZARD_ANSWERS, ...courtesies]) {
+    for (const { hi, en } of [warning, HAZARD_QUESTION, ...HAZARD_ITEMS, ...HAZARD_ANSWERS, ...courtesies]) {
       expect([hi, scanNeverAllowed(hi)]).toEqual([hi, null]);
       expect([en, scanNeverAllowed(en)]).toEqual([en, null]);
     }
@@ -20,6 +37,23 @@ describe("stored templates", () => {
   it("tells the partner to move people away, touch nothing and call 112", () => {
     expect(HAZARD_MESSAGE.en).toMatch(/away.*not touch anything.*112/su);
     expect(HAZARD_MESSAGE.hi).toMatch(/दूर.*हाथ न लगाएं.*112/su);
+  });
+
+  it("ends with the approved line about the technician, which promises no arrival", () => {
+    expect(templates.HAZARD_TECHNICIAN).toEqual({
+      en: "We are arranging a technician. Stay away until you are told it is safe.",
+      hi: "हम तकनीशियन का इंतज़ाम कर रहे हैं। जब तक आपको सुरक्षित न बताया जाए, दूर रहें।",
+    });
+    for (const lang of ["hi", "en"] as const) {
+      expect(HAZARD_MESSAGE[lang].endsWith(templates.HAZARD_TECHNICIAN[lang])).toBe(true);
+      expect(templates.hazardMessage(templates.HAZARD_TECHNICIAN_HERE)[lang].endsWith(templates.HAZARD_TECHNICIAN_HERE[lang])).toBe(true);
+    }
+  });
+
+  it("asks the approved question about power, with Not sure last", () => {
+    const { textEn, textHi, answers } = templates.POWER_QUESTION;
+    expect([textEn, textHi]).toEqual(["Is the power back?", "क्या बिजली वापस आ गई है?"]);
+    expect(answers.map(({ id }) => id)).toEqual(["yes", "no", "not_sure"]);
   });
 
   it("asks the approved question with the approved items and buttons, in order", () => {

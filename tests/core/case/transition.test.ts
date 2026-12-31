@@ -44,6 +44,7 @@ const COMMANDS: Record<CommandType, CommandBody> = {
   assign_technician: { type: "assign_technician", technicianId: "tech-1", jobCardId: "job-2" },
   partner_says_fixed: { type: "partner_says_fixed", slot: 3, note: null },
   power_returned: { type: "power_returned" },
+  resume_diagnosis: { type: "resume_diagnosis", reason: "The power is back, but the station is still silent." },
   send_technician: { type: "send_technician", reason: "The fix is not safe to try." },
   start_verification: { type: "start_verification", reason: "Readings look normal again." },
   technician_sign_off: { type: "technician_sign_off", technicianId: "tech-1", note: null },
@@ -61,7 +62,7 @@ const EXPECTED: Record<CaseState, Partial<Record<CommandType, CaseState>>> = {
   REPORTED: { start_diagnosis: "DIAGNOSING", request_technician: "REPORTED", report_hazard: "HAZARD", ask_hazard_question: "REPORTED" },
   DIAGNOSING: { request_check: "DIAGNOSING", act: "TECHNICIAN", request_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "DIAGNOSING" },
   PARTNER_FIX: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "PARTNER_FIX" },
-  WAITING_POWER: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", power_returned: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "WAITING_POWER" },
+  WAITING_POWER: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", power_returned: "VERIFYING", resume_diagnosis: "DIAGNOSING", report_hazard: "HAZARD", ask_hazard_question: "WAITING_POWER" },
   TECHNICIAN: { start_verification: "VERIFYING", request_technician: "TECHNICIAN", assign_technician: "TECHNICIAN", partner_says_fixed: "VERIFYING", technician_sign_off: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "TECHNICIAN" },
   VERIFYING: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "VERIFYING", run_gate: "VERIFYING" },
   HAZARD: { request_technician: "HAZARD", assign_technician: "HAZARD", technician_sign_off: "VERIFYING", report_hazard: "HAZARD" },
@@ -114,6 +115,14 @@ describe("checks", () => {
     askAndAnswer(s, "check_router_light");
     expect(ask(s, "look_slot_light")).toMatchObject({ ok: false, code: "check_limit" });
   });
+});
+
+it("going back from a wait for power blames no cause and starts a new round", () => {
+  const s = inState("WAITING_POWER");
+  s.do(COMMANDS.resume_diagnosis);
+  expect(s.view()).toMatchObject({ state: "DIAGNOSING", round: 2, checksThisRound: 0, actingCause: null, failedFixes: [] });
+  // What had to be verified before still has to be.
+  expect(s.view().plan.slots).toHaveLength(8);
 });
 
 describe("hazards", () => {

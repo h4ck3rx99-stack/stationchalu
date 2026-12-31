@@ -11,10 +11,29 @@ export interface BilingualText {
 
 export const EMERGENCY_NUMBER = "112";
 
-export const HAZARD_MESSAGE: BilingualText = {
-  hi: "खतरा हो सकता है। सभी लोगों को स्टेशन से दूर ले जाएं। किसी भी चीज़ को हाथ न लगाएं। तुरंत 112 पर कॉल करें। हम टेक्नीशियन भेज रहे हैं।",
-  en: "There may be danger. Move everyone away from the station. Do not touch anything. Call 112 now. We are sending a technician.",
+const HAZARD_WARNING: BilingualText = {
+  hi: "खतरा हो सकता है। सभी लोगों को स्टेशन से दूर ले जाएं। किसी भी चीज़ को हाथ न लगाएं। तुरंत 112 पर कॉल करें।",
+  en: "There may be danger. Move everyone away from the station. Do not touch anything. Call 112 now.",
 };
+
+/** The approved last line, shown and spoken. It promises no arrival, so it is true before anyone is found too. */
+export const HAZARD_TECHNICIAN: BilingualText = {
+  hi: "हम तकनीशियन का इंतज़ाम कर रहे हैं। जब तक आपको सुरक्षित न बताया जाए, दूर रहें।",
+  en: "We are arranging a technician. Stay away until you are told it is safe.",
+};
+
+/** The same line once the technician is at the station. */
+export const HAZARD_TECHNICIAN_HERE: BilingualText = {
+  hi: "टेक्नीशियन पहुंच गया है। जब तक आपको सुरक्षित न बताया जाए, दूर रहें।",
+  en: "The technician is here. Stay away until you are told it is safe.",
+};
+
+/** The whole message, with the line about the technician that the screen shows. The voice reads exactly this. */
+export function hazardMessage(technician: BilingualText = HAZARD_TECHNICIAN): BilingualText {
+  return { hi: `${HAZARD_WARNING.hi} ${technician.hi}`, en: `${HAZARD_WARNING.en} ${technician.en}` };
+}
+
+export const HAZARD_MESSAGE: BilingualText = hazardMessage();
 
 /**
  * The approved question (SPEC.md section 4), shown with HAZARD_ITEMS. Do not
@@ -70,6 +89,21 @@ export const HAZARD_ANSWERS: readonly (BilingualText & { readonly id: HazardAnsw
   { id: "not_sure", hi: "पक्का नहीं पता", en: "Not sure" },
   { id: "no", hi: "नहीं", en: "No" },
 ];
+
+/** Asked while nobody can see from the readings whether the power is back. Approved wording. */
+export const POWER_QUESTION = {
+  textHi: "क्या बिजली वापस आ गई है?",
+  textEn: "Is the power back?",
+  picture: "checks/power_back",
+  /** "Not sure" counts as "No". */
+  answers: [
+    { id: "yes", labelHi: "हां", labelEn: "Yes" },
+    { id: "no", labelHi: "नहीं", labelEn: "No" },
+    { id: "not_sure", labelHi: "पक्का नहीं पता", labelEn: "Not sure" },
+  ],
+} as const;
+
+export type PowerAnswer = (typeof POWER_QUESTION)["answers"][number]["id"];
 
 /** What the voice reads out: the question, then every item, then the three choices. */
 export function hazardQuestionSpeech(lang: keyof BilingualText): string {

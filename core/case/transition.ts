@@ -49,6 +49,11 @@ export type CommandBody =
   | { readonly type: "partner_says_fixed"; readonly slot: SlotNumber | null; readonly note: string | null }
   | { readonly type: "power_returned" }
   /**
+   * The power is said to be back, but the station is not: something else is
+   * wrong too. Blames no cause. A new round of checks starts.
+   */
+  | { readonly type: "resume_diagnosis"; readonly reason: string }
+  /**
    * The system sends a technician instead of waiting for the partner's fix, for
    * power, or in a check that nobody can move on. It ends that check and blames
    * no cause; the next one starts from the beginning.
@@ -230,6 +235,10 @@ export function transition(view: CaseView, command: Command): TransitionResult {
     case "power_returned":
       if (state !== "WAITING_POWER") return wrongState();
       return accept([move(state, "VERIFYING", "Power is back. Checking the readings.")]);
+
+    case "resume_diagnosis":
+      if (state !== "WAITING_POWER") return wrongState();
+      return accept([move(state, "DIAGNOSING", command.reason)]);
 
     case "send_technician":
       if (state === "DIAGNOSING" || !BEFORE_TECHNICIAN.includes(state)) return wrongState();
