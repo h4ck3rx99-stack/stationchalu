@@ -114,7 +114,7 @@ function askedChecks(world: World, view: CaseView): CheckHistory {
  * Where a wait for power last ended with the partner saying that it is back.
  * What was seen before that describes the power cut, not what is wrong now.
  */
-function powerBack(world: World, view: CaseView): PowerQuestionClosedEvent | null {
+export function powerBack(world: World, view: CaseView): PowerQuestionClosedEvent | null {
   const start = episodeStart(view);
   const resumed = stateChanges(view).findLast(
     (change) => change.from === "WAITING_POWER" && change.to === "DIAGNOSING" && change.seq > start,
@@ -198,7 +198,43 @@ export function failedFixes(view: CaseView): readonly CauseId[] {
   const since = episodeStart(view);
   return stateChanges(view).flatMap((change) =>
     change.seq > since && change.from === "VERIFYING" && change.to === "DIAGNOSING" ? (causeFromReason(change.reason) ?? []) : [],
-  );
+    // The power did return, or there would have been no verification. Waiting for it did not fail.
+  ).filter((causeId) => causeId !== "C1");
+}
+
+/** The station had power at some reading between `from` and `to`. */
+async function hadPower(world: World, from: number, to: number): Promise<boolean> {
+  return (await world.history(from, to)).some((reading) => reading.supplyPresent === true);
+}
+
+/** Without supply, answers from before it went are about another fault. They count again once it is back. */
+async function currentAnswers(world: World, view: CaseView): Promise<AnswerObservation[]> {
+  const all = answers(world, view);
+  if ((await world.reading()).supplyPresent !== false) return all;
+  const kept: AnswerObservation[] = [];
+  for (const each of all) {
+    if (!(await hadPower(world, each.observedAtSimTime, world.now))) kept.push(each);
+  }
+  return kept;
+}
+
+/** Someone has seen that the area is dark, since the supply went. */
+export async function areaIsDark(world: World, view: CaseView): Promise<boolean> {
+  const began = stateChanges(view).at(-1)?.simTime ?? world.now;
+  for (const each of answers(world, view)) {
+    if (each.checkId === "check_neighbour_power" && each.answer === "no" && !(await hadPower(world, each.observedAtSimTime, began))) return true;
+  }
+  return false;
+}
+
+/**
+ * The supply is gone, and an area power cut is at least as likely as everything
+ * else together. Then nobody has to come: waiting is all there is to do.
+ */
+export async function clearPowerCut(world: World, view: CaseView): Promise<boolean> {
+  if ((await world.reading()).supplyPresent !== false) return false;
+  const top = (await rankNow(world, view))[0];
+  return top?.causeId === "C1" && top.probability >= C1_WAIT_MIN_PROBABILITY;
 }
 
 /** Ranks the causes on readings taken now. */
@@ -209,7 +245,7 @@ function rankNow(world: World, view: CaseView): Promise<readonly DiagnosedCause[
       reading: await world.reading(),
       history: await diagnosisHistory(world, view),
       affectedSlots: view.affectedSlots,
-      answers: answers(world, view),
+      answers: await currentAnswers(world, view),
       failedFixes: failedFixes(view),
       ...(open === undefined ? {} : { pendingSwapAskedAt: open.askedAt }),
     });
@@ -239,7 +275,8 @@ export async function ranking(world: World, view: CaseView): Promise<readonly Di
   if (STILL_DIAGNOSING.includes(view.state)) return rankNow(world, view);
   const changes = stateChanges(view);
   const decided =
-    (await calledInSilence(world, changes)) ?? changes.findLast((change) => STILL_DIAGNOSING.includes(change.from));
+    (await calledInSilence(world, changes)) ??
+    changes.findLast((change) => STILL_DIAGNOSING.includes(change.from) || change.to === "WAITING_POWER");
   if (decided === undefined) return rankNow(world, view);
   const key = `${view.caseId}@${decided.seq}`;
   const known = world.memory.rankings.get(key);
@@ -387,6 +424,8 @@ function partnerFixFailed(view: CaseView): boolean {
 
 export type NextStep =
   | { readonly type: "wait" }
+  /** A power cut interrupts what was going on. */
+  | { readonly type: "power_lost" }
   /** `again`: a swap check repeated because its first answer could not be used. */
   | { readonly type: "ask"; readonly checkId: CheckId; readonly again: boolean }
   | {
@@ -395,6 +434,12 @@ export type NextStep =
       readonly route: "PARTNER_FIX" | "WAITING_POWER" | "TECHNICIAN";
     };
 
+/** The partner asked for a technician, and none has been called since. */
+export function asksForTechnician(view: CaseView): boolean {
+  const called = stateChanges(view).findLast((change) => change.to === "TECHNICIAN")?.seq ?? 0;
+  return view.timeline.some(({ event, accepted }) => accepted && event.type === "technician_requested" && event.seq > called);
+}
+
 /** What a case in DIAGNOSING should do now. */
 export async function nextStep(world: World, view: CaseView): Promise<NextStep> {
   const causes = await ranking(world, view);
@@ -402,9 +447,15 @@ export async function nextStep(world: World, view: CaseView): Promise<NextStep> 
   const technician: NextStep = { type: "act", causeId: top?.causeId ?? null, route: "TECHNICIAN" };
 
   const pending = pendingCheck(view);
-  if (pending !== null && !view.technicianRequested) {
+  if (pending !== null && !asksForTechnician(view)) {
+    const safe = (await ifStillSafe(world, view, pending)).blocked === null;
+    if (await clearPowerCut(world, view)) {
+      // The power went while the check was open, so its answer says nothing any more.
+      const askedAt = asks(world, view).findLast((ask) => ask.answerSeq === null)?.askedAt ?? world.now;
+      if (!safe || (await world.readingAt(askedAt)).supplyPresent === true) return { type: "power_lost" };
+    }
     // If the check has become unsafe while we wait, a technician takes over.
-    return (await ifStillSafe(world, view, pending)).blocked === null ? { type: "wait" } : technician;
+    return safe ? { type: "wait" } : technician;
   }
 
   // Whether the area has power was answered a moment ago.
@@ -420,7 +471,8 @@ export async function nextStep(world: World, view: CaseView): Promise<NextStep> 
     checksUsedInCase: view.checksThisCase,
     usefulCheckRemains: next !== null,
     verificationFailedAfterPartnerFix: partnerFixFailed(view),
-    partnerRequested: view.technicianRequested,
+    // In a power cut, an earlier request was for the visit that has been made.
+    partnerRequested: (await clearPowerCut(world, view)) ? asksForTechnician(view) : view.technicianRequested,
   });
   if (need.needed && (need.reason === "partner_requested" || need.reason === "failed_verification")) return technician;
   if (!stop.stop && next !== null) return { type: "ask", checkId: next.id, again: swapFollowUp(asked.asked, next.id) !== null };

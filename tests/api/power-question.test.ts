@@ -172,6 +172,106 @@ describe.each([1, 10, 60])("a wait for power without readings, at x%i", (speed) 
     expect(phoneScreen(view)).toBe("hazard");
   });
 
+  const TAPS: [string, Record<string, unknown>][] = [
+    ["a text that is no answer", { type: "report", text: "pata nahi" }],
+    ["a text about something else", { type: "report", text: "slot 3 charge nahi ho raha" }],
+    ["Fixed", { type: "say_fixed" }],
+    ["an answer to an old message", { type: "answer_power_question", answer: "yes", questionId: "old" }],
+    ["an answer to an old check", { type: "answer_check", checkId: "look_slot_light", answer: "off", questionId: "old" }],
+  ];
+  it.each(TAPS)("%s shows that the partner is there: the same question stays, with its whole time, and the count starts again", async (_name, command) => {
+    const { b } = await silence();
+    later(POWER_ANSWER_REAL_MS + SECOND);
+    const second = asked(await b.state());
+    later(POWER_ANSWER_REAL_MS - 5 * SECOND);
+    const reply = await b.send(command);
+    expect(asked(reply.state)).toBe(second);
+    later(POWER_ANSWER_REAL_MS - 5 * SECOND);
+    expect(asked(await b.state())).toBe(second);
+    // From here two whole messages in a row have to stay without an answer.
+    later(10 * SECOND);
+    const next = await b.state();
+    expect(next.jobCards).toEqual([]);
+    expect(asked(next)).not.toBe(second);
+    later(POWER_ANSWER_REAL_MS + SECOND);
+    expect((await b.state()).jobCards).toHaveLength(1);
+  });
+
+  it("what others do does not count as the partner", async () => {
+    const { b, state } = await silence();
+    later(POWER_ANSWER_REAL_MS - 5 * SECOND);
+    await b.do({ type: "inject_fault", causeId: "C5", slot: 6 });
+    later(6 * SECOND);
+    expect(asked(await b.state())).not.toBe(asked(state));
+  });
+
+  it.each([["bijli aa gayi", "station"], ["हां, बिजली आ गई है", "station"], ["the power is back", "station"], ["abhi nahi aayi", "power"], ["नहीं", "power"], ["not yet", "power"]])(
+    "typing \"%s\" answers it", async (text, waitingFor) => {
+      const { b, state } = await silence();
+      const before = theCase(state);
+      const view = theCase(await b.do({ type: "report", text }));
+      expect(view).toMatchObject({ state: "WAITING_POWER", power: { question: null, waitingFor } });
+      // It is an answer and no new problem.
+      expect(view.timeline.filter((each) => each.type === "case_reported")).toHaveLength(before.timeline.filter((each) => each.type === "case_reported").length);
+      expect(view.timeline.at(-1)?.text).toMatch(waitingFor === "station" ? /said the power is back/ : /not back yet/);
+    });
+
+  it.each(["bijli aa gayi, par smoke hai", "haan, aag lagi hai"])("danger words come first: %s", async (text) => {
+    const { b } = await silence();
+    const view = theCase((await b.send({ type: "report", text })).state);
+    expect(view.power?.question ?? null).toBeNull();
+    expect(view.hazard.status).toBe("active");
+  });
+
+  describe("after yes, with the station still silent and a check open", () => {
+    /** The first check that is asked after the partner said yes. */
+    const checkOpen = async (): Promise<{ b: Browser; view: CaseStateView }> => {
+      const { b, state } = await silence();
+      await b.do(answerPower(theCase(state), "yes"));
+      const next = await pass(b, 3, (each) => theCase(each).currentCheck !== null);
+      expect(theCase(next)).toMatchObject({ state: "DIAGNOSING", power: null });
+      expect(theCase(next).currentCheck).not.toBeNull();
+      return { b, view: theCase(next) };
+    };
+
+    it("two messages without an answer, then a technician, and the check stays the same meanwhile", async () => {
+      const { b, view } = await checkOpen();
+      later(POWER_ANSWER_REAL_MS - 5 * SECOND);
+      expect((await b.state()).jobCards).toEqual([]);
+      later(10 * SECOND);
+      const second = await b.state();
+      expect(theCase(second).questionId).toBe(view.questionId);
+      expect(texts(theCase(second))).toContain("No answer to the check. Asked again.");
+      later(POWER_ANSWER_REAL_MS - 5 * SECOND);
+      expect((await b.state()).jobCards).toEqual([]);
+      later(6 * SECOND);
+      const sent = await b.state();
+      expect(sent.jobCards).toMatchObject([{ status: "en_route" }]);
+      expect(theCase(sent)).toMatchObject({ state: "TECHNICIAN", failedFixes: [] });
+      expect(texts(theCase(sent)).join()).toContain("no readings, and no answer to 2 messages about the check.");
+    });
+
+    it("any tap or message starts the count again", async () => {
+      const { b, view } = await checkOpen();
+      later(POWER_ANSWER_REAL_MS + SECOND);
+      await b.state();
+      later(POWER_ANSWER_REAL_MS - 5 * SECOND);
+      await b.send({ type: "report", text: "ek minute" });
+      later(POWER_ANSWER_REAL_MS - 5 * SECOND);
+      const state = await b.state();
+      expect(state.jobCards).toEqual([]);
+      expect(theCase(state).questionId).toBe(view.questionId);
+    });
+
+    it("contact back: no message runs out any more", async () => {
+      const { b } = await checkOpen();
+      await b.do({ type: "repair", faultId: "fault-2" });
+      later(4 * POWER_ANSWER_REAL_MS);
+      const state = await b.state();
+      expect(texts(theCase(state)).join()).not.toContain("2 messages about the check");
+    });
+  });
+
   it("two tabs: an answer to an older message is refused, and changes nothing", async () => {
     const { b: a, state } = await silence();
     const b = new Browser();

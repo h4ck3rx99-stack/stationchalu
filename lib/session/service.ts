@@ -12,6 +12,7 @@ import {
   isClear,
   nextDeadline,
   openingEvents,
+  partnerSeen,
   raiseHazards,
   toRow,
   type AppState,
@@ -158,6 +159,8 @@ async function update(id: string, { command, words }: Asked): Promise<{ entry: R
       if (command !== null) outcome = await tryCommand(world, command, words);
       // Whatever became of the command, and however full the session is.
       if (words !== null) raiseHazards(world, words, outcome?.ok ? (outcome.caseId ?? null) : null);
+      const roomLeft = world.events.length < MAX_EVENTS_PER_SESSION - RESERVED_EVENTS;
+      if (command !== null && roomLeft) await partnerSeen(world, command.type);
       if (outcome?.ok || words !== null) await advance(world);
       if (world.added.length > 0) {
         const saved = await db.append(id, lastSeq(entry.events), world.added.map((event) => toRow(event, serverNow)), serverNow);

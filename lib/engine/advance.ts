@@ -19,9 +19,9 @@ import {
 } from "../../core/types";
 import { closeCase, evaluateGate, type GateAction, type GateFailure, type GateReport } from "../../core/verify";
 import { isCoolingAfterSignOff, lastKnownIfSilent } from "./cooling";
-import { fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
+import { asksForTechnician, clearPowerCut, fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
-import { openPowerQuestion, powerStep } from "./power";
+import { checkStep, openPowerQuestion, powerStep, replyDeadline } from "./power";
 import { traffic, trafficEvents } from "./rerouting";
 import { HOME_STATION_ID, STATIONS } from "./scenario";
 import { notice, readAsEmpty } from "./sensors";
@@ -42,6 +42,8 @@ const NORMAL_FOR_MS = 30_000;
 const SILENT_FOR_MS = 10 * 60_000;
 /** Far more than any real chain of events. Reaching it means a rule repeats itself. */
 const MAX_STEPS = 60;
+
+const NO_ANSWER_TO_CHECK = "no readings, and no answer to 2 messages about the check.";
 
 /** For the log: nobody new is called, the one who is here goes on, so that a sign-off is possible. */
 const TAKES_OVER = "the technician is already here and takes over.";
@@ -215,10 +217,10 @@ const NOBODY_ANSWERS: CommandBody = {
   reason: "No readings, and no answer to 2 messages about the power.",
 };
 
-const STILL_SILENT: CommandBody = {
+const stillDown = (silent: boolean): CommandBody => ({
   type: "resume_diagnosis",
-  reason: "The partner says the power is back, but the station still sends no readings.",
-};
+  reason: `The partner says the power is back, but the station still ${silent ? "sends no readings" : "has no supply"}.`,
+});
 
 /** The partner asked during the check that is running now, but it could not end then. */
 function askedDuringCheck(view: CaseView): boolean {
@@ -259,7 +261,7 @@ async function followPower(world: World, view: CaseView, paused: boolean): Promi
   const step = await powerStep(world, view, paused);
   if (step.type === "wait") return false;
   if (step.type === "log") world.append([step.event]);
-  else return run(world, view, step.type === "send" ? NOBODY_ANSWERS : STILL_SILENT).ok;
+  else return run(world, view, step.type === "send" ? NOBODY_ANSWERS : stillDown(step.silent)).ok;
   return true;
 }
 
@@ -285,7 +287,17 @@ const caseSteps: Rule = async (world) => {
           break;
         }
         const step = await nextStep(world, view);
-        if (step.type === "wait") break;
+        if (step.type === "wait") {
+          const waiting = await checkStep(world, view);
+          if (waiting.type === "log") {
+            world.append([waiting.event]);
+            return true;
+          }
+          if (waiting.type !== "send") break;
+          const causeId = (await ranking(world, view))[0]?.causeId ?? null;
+          if (run(world, view, { type: "act", causeId, route: "TECHNICIAN" }, NO_ANSWER_TO_CHECK).ok) return true;
+          break;
+        }
         const body: CommandBody =
           step.type === "ask" ? { type: "request_check", checkId: step.checkId, repeat: step.again } : { ...step };
         if (run(world, view, body).ok) return true;
@@ -294,6 +306,8 @@ const caseSteps: Rule = async (world) => {
       case "PARTNER_FIX": {
         if (paused) break;
         if (view.technicianRequested) return run(world, view, ASKED_FOR).ok;
+        // The step cannot work without supply, and must not be blamed for that.
+        if ((await clearPowerCut(world, view)) && run(world, view, { type: "power_lost" }).ok) return true;
         const triedAt = batteryFixTriedAt(view);
         if (triedAt === null) {
           const fix = fixCheck(view.actingCause);
@@ -312,13 +326,14 @@ const caseSteps: Rule = async (world) => {
         if (run(world, view, { type: "start_verification", reason: "Readings look normal again." }).ok) return true;
         break;
       case "WAITING_POWER":
-        if (!paused && view.technicianRequested) return run(world, view, ASKED_FOR).ok;
+        if (!paused && asksForTechnician(view)) return run(world, view, ASKED_FOR).ok;
         if ((await world.reading()).supplyPresent === true && run(world, view, { type: "power_returned" }).ok) return true;
         if (await followPower(world, view, paused)) return true;
         break;
       case "VERIFYING": {
         // A request from before this check was for the visit that led to it.
         if (!paused && askedDuringCheck(view)) return run(world, view, ASKED_FOR).ok;
+        if (!paused && (await clearPowerCut(world, view)) && run(world, view, { type: "power_lost" }).ok) return true;
         const { result, actions } = await lookAtGate(world, view);
         if (result?.ok && result.events.length > 0) {
           world.append(result.events);
@@ -411,8 +426,8 @@ export function nextDeadline(world: World): SimTime {
   const times = [
     ...world.openCases.flatMap((view) => (view.hazardStatus === "asking" ? (view.hazardDeadline ?? []) : [])),
     ...world.openCases.flatMap((view) => {
-      const deadline = openPowerQuestion(world, view)?.deadlineServerTime;
-      return deadline === undefined ? [] : Math.ceil(simTimeAt(world.clock, deadline));
+      const deadline = replyDeadline(world, view);
+      return deadline === null ? [] : Math.ceil(simTimeAt(world.clock, deadline));
     }),
     ...traffic(world).reservations.filter((each) => each.status === "held").map((each) => each.expiresAtSimTime),
   ];

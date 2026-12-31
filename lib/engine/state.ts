@@ -252,7 +252,11 @@ function describe(event: LogEvent): string {
     case "technician_arrived":
       return "The technician arrived.";
     case "power_question_asked":
-      return "No readings. Asked the partner whether the power is back.";
+      return `${event.why === "unconfirmed" ? "No supply" : "No readings"}. Asked the partner whether the power is back.`;
+    case "partner_seen":
+      return "The partner is there. The time to answer starts again.";
+    case "check_message":
+      return event.message === 1 ? "No readings. Waiting for the answer to the check." : "No answer to the check. Asked again.";
     case "power_question_closed":
       return {
         yes: "The partner said the power is back.",
@@ -330,7 +334,7 @@ async function powerState(world: World, view: CaseView, paused: boolean): Promis
   if (view.state !== "WAITING_POWER") return null;
   const open = paused ? null : openPowerQuestion(world, view);
   return {
-    question: open === null ? null : { questionId: powerQuestionId(world, open), deadlineServerTime: open.deadlineServerTime },
+    question: open === null ? null : { questionId: powerQuestionId(world, open.asked), deadlineServerTime: open.deadlineServerTime },
     waitingFor: (await saidPowerIsBack(world, view)) ? "station" : "power",
   };
 }

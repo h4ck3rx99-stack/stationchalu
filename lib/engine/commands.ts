@@ -4,6 +4,7 @@ import {
   CHECKS,
   HAZARD_ITEMS,
   classifyReport,
+  readPowerAnswer,
   type PowerAnswer,
   type HazardAnswer,
 } from "../../core/safety";
@@ -111,6 +112,15 @@ function fromTransition(result: ReturnType<typeof run>): Outcome {
 async function reportProblem(world: World, command: Extract<EngineCommand, { type: "report" }>): Promise<Outcome> {
   const named = command.slot ?? slotInText(command.text);
   const { level } = classifyReport(command.text);
+  const asked = world.openCases.findLast((view) => openPowerQuestion(world, view) !== null);
+  if (asked !== undefined && named === null && level === "none") {
+    // A plain yes or no is the answer, and no new problem. Anything else is a report as always.
+    const answer = readPowerAnswer(command.text);
+    if (answer !== null) {
+      world.append([closeQuestion(world, asked, answer, command.text)]);
+      return { ...done, caseId: asked.caseId };
+    }
+  }
   let slots: readonly SlotNumber[] = named === null ? [] : [named];
   if (named === null && level !== "clear") {
     // No slot was named. If the sensors show exactly where the trouble is, the
@@ -221,7 +231,7 @@ function answerPower(world: World, command: Extract<EngineCommand, { type: "answ
   if (view === undefined) return noCase;
   const open = openPowerQuestion(world, view);
   if (open === null) return refuse("power_question_over", "This question is not open any more. Please look again.");
-  if (command.questionId !== null && command.questionId !== powerQuestionId(world, open)) return questionChanged;
+  if (command.questionId !== null && command.questionId !== powerQuestionId(world, open.asked)) return questionChanged;
   world.append([closeQuestion(world, view, command.answer)]);
   return { ...done, caseId: view.caseId };
 }
@@ -253,6 +263,8 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   const beingFixed = ["PARTNER_FIX", "TECHNICIAN", "WAITING_POWER"];
   const view = pickCase(world, caseId, (each) => beingFixed.includes(each.state) || each.state === "VERIFYING");
   if (view === undefined) return noCase;
+  // The tap says that somebody is there. It does not say whether the power is back.
+  if (openPowerQuestion(world, view) !== null) return refuse("power_question_open", "First tell us: is the power back?");
   const paused = stationPaused(world);
   const ownHazard = view.hazardStatus === "active" || view.hazardStatus === "asking";
   if (paused && !ownHazard && view.state !== "VERIFYING") {

@@ -44,6 +44,31 @@ export interface PowerQuestionAskedEvent {
   readonly caseId: string;
   /** Server time, because a person answers in real time whatever the speed of the clock. */
   readonly deadlineServerTime: number;
+  /** `unconfirmed`: the readings show no supply, but nobody has said that the area is dark too. */
+  readonly why: "silent" | "unconfirmed";
+}
+
+/** The partner did something while we waited for an answer, so they are there and get the whole time again. */
+export interface PartnerSeenEvent {
+  readonly type: "partner_seen";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "partner";
+  readonly sessionId: string;
+  readonly caseId: string;
+  readonly deadlineServerTime: number;
+}
+
+/** The partner has until then to answer the open check: the station is silent, so nothing else would go on. */
+export interface CheckMessageEvent {
+  readonly type: "check_message";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "system";
+  readonly sessionId: string;
+  readonly caseId: string;
+  readonly message: 1 | 2;
+  readonly deadlineServerTime: number;
 }
 
 /** `withdrawn`: a danger or new readings came first, so it says nothing about the partner. */
@@ -57,16 +82,18 @@ export interface PowerQuestionClosedEvent {
   readonly sessionId: string;
   readonly caseId: string;
   readonly outcome: PowerQuestionOutcome;
+  /** What the partner typed, if they typed the answer. */
+  readonly text: string | null;
 }
 
-type EngineEvent = TechnicianArrivedEvent | SwapComparedEvent | PowerQuestionAskedEvent | PowerQuestionClosedEvent;
+type EngineEvent = TechnicianArrivedEvent | SwapComparedEvent | PowerQuestionAskedEvent | PowerQuestionClosedEvent | PartnerSeenEvent | CheckMessageEvent;
 type WithoutSeq<T> = T extends unknown ? Omit<T, "seq"> : never;
 export type LogEvent = StationEvent | EngineEvent;
 /** An event before the log gives it a `seq`. */
 export type NewLogEvent = NewEvent | WithoutSeq<EngineEvent>;
 
 const ENGINE_TYPES: ReadonlySet<string> = new Set<EngineEvent["type"]>([
-  "technician_arrived", "swap_compared", "power_question_asked", "power_question_closed",
+  "technician_arrived", "swap_compared", "power_question_asked", "power_question_closed", "partner_seen", "check_message",
 ]);
 
 export function coreEvents(events: readonly LogEvent[]): StationEvent[] {
