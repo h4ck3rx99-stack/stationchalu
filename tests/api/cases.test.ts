@@ -70,6 +70,7 @@ describe("hazards", () => {
     expect(theCase(state)).toMatchObject({ hazard: { status: "asking" }, currentCheck: null, paused: true });
     expect(theCase(state).hazard.deadlineServerTime).toBe(Date.now() + 30 * SECOND);
     expect(state.hazardTexts.items).toHaveLength(7);
+    later(2 * SECOND);
     const next = await b.do({ type: "answer_hazard_question", answer: "no" });
     expect(theCase(next)).toMatchObject({ state: "DIAGNOSING", hazard: { status: "none" }, paused: false });
   });
@@ -168,6 +169,7 @@ describe("who may be asked to handle a battery", () => {
     const asked = await b.do({ type: "report", text: "batti jal rahi hai" });
     expect(actions(asked)).toEqual([[null, "sign_off_hazard"]]);
     expect(await b.send({ type: "place_battery", slot: 8 })).toMatchObject({ ok: false, error: { code: "hazard_open" } });
+    later(2 * SECOND);
     expect(actions(await b.do({ type: "answer_hazard_question", answer: "no" }))).toEqual([[8, "replace_full_battery"]]);
   });
 

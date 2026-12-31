@@ -1,1 +1,123 @@
 @import "tailwindcss";
+
+/* Anek Devanagari by Ek Type, SIL Open Font License (app/fonts/OFL.txt). */
+@font-face {
+  font-family: "Anek";
+  src: url("./fonts/anek-devanagari.woff2") format("woff2");
+  font-weight: 100 800;
+  /* The font's own metrics leave more room below than above, so text sat too high in buttons. */
+  ascent-override: 100%;
+  descent-override: 36%;
+  line-gap-override: 0%;
+  font-display: swap;
+  unicode-range: U+900-97F, U+200C-200D, U+20B9, U+25CC, U+A8E0-A8FF;
+}
+@font-face {
+  font-family: "Anek";
+  src: url("./fonts/anek-latin.woff2") format("woff2");
+  font-weight: 100 800;
+  ascent-override: 100%;
+  descent-override: 36%;
+  line-gap-override: 0%;
+  font-stretch: 75% 125%;
+  font-display: swap;
+  unicode-range: U+0-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2212;
+}
+
+/*
+ * Aubergine is the simulation: the clock and the "Break something" bench.
+ * White enamel is the product. Marigold means one thing: do this now.
+ * Leaf and brick carry a status, always with an icon and words beside them.
+ */
+@theme {
+  --font-sans: "Anek", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif;
+  --color-steel: #dde2ea;
+  --color-steel-deep: #c0c7d4;
+  --color-enamel: #f9fafc;
+  --color-ink: #2a1738;
+  --color-ink-soft: #5b4a69;
+  --color-bench: #3a2350;
+  --color-bench-line: #7d6791;
+  --color-marigold: #f6a609;
+  --color-marigold-tint: #fff0cc;
+  --color-leaf: #0a6238;
+  --color-leaf-tint: #d9f0e2;
+  --color-brick: #ab2218;
+  --color-brick-tint: #fbe3df;
+  --color-unknown: #545c69;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  background: var(--color-steel);
+  color: var(--color-ink);
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 2px;
+}
+.on-dark :focus-visible {
+  outline-color: var(--color-marigold);
+}
+
+/* The phone takes no taps for a moment after a change (lib/client/taps.ts), and shows that. */
+[data-settling] :is(button, a):not([data-instant]),
+button[aria-disabled="true"] {
+  opacity: 0.55;
+}
+[data-settling] button:not([data-instant]) {
+  cursor: progress;
+}
+/* No news from the server: what is shown is not what is. */
+[data-old="true"] {
+  filter: grayscale(1);
+}
+
+/* Readings are dense: condensed figures that do not jump about. */
+.figures {
+  font-stretch: 78%;
+  font-variant-numeric: tabular-nums;
+}
+/* No reading: hatched, so it can never pass for an empty or healthy slot. */
+.no-reading {
+  background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgb(84 92 105 / 0.16) 6px 8px);
+}
+
+@keyframes needle-falls {
+  0% {
+    rotate: 34deg;
+  }
+  55% {
+    rotate: -4deg;
+  }
+  75% {
+    rotate: 5deg;
+  }
+  100% {
+    rotate: 0deg;
+  }
+}
+.needle-falls {
+  animation: needle-falls 0.9s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
