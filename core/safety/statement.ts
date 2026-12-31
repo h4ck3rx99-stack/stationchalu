@@ -1,4 +1,4 @@
-import { canonicalWord, canonicalWords, normaliseText, wordSet } from "./normalise";
+import { canonicalWord, canonicalWords, normaliseText, readings, wordSet } from "./normalise";
 
 /**
  * Decides by shape whether a summary only states facts. Instead of listing
@@ -142,6 +142,31 @@ function isHindiFact(sentence: string): boolean {
     .split(/[,:\u2013\u2014]+|\s-+\s|(?<![\p{L}\p{M}])(?:aur|lekin|magar|phir|ki|और|लेकिन|मगर|फिर|कि)(?![\p{L}\p{M}])/u)
     .map((clause) => canonicalWords(clause).at(-1) ?? "")
     .every((last) => NOT_COMMAND.has(last) || !/(?:[a-z]{2}o|iye|iyega|[ोओ]|[िइ][एय]े?)$/u.test(last));
+}
+
+const HAZARD = wordSet(
+  "hazard hazards hazardous danger dangers dangerous risk risks threat emergency fire smoke sparks leak smell",
+  "khatra khatre khatraa jokhim aag dhuan dhua chingari खतरा खतरे जोखिम आग धुआं धुआ चिंगारी इमरजेंसी",
+);
+const ENDED = wordSet(
+  "passed past over gone cleared clear ended ends finished removed eliminated averted avoided contained controlled control",
+  "subsided disappeared stopped lifted behind resolved dealt handled neutralised neutralized extinguished longer out",
+  "tal tala tali khatam khatm khatma guzar gujar chala door dur hat bujh kabu ruk mit nipat",
+  "टल टला टली खत्म समाप्त गुजर चला दूर हट बुझ काबू रुक मिट कंट्रोल",
+);
+
+/**
+ * "The hazard has passed", "khatra tal gaya": only a technician may say so.
+ * Works clause by clause, so "smoke was reported and checks were stopped" is
+ * still a fact.
+ */
+export function saysHazardIsOver(text: string): boolean {
+  return readings(text).some((reading) =>
+    reading
+      .split(/[.!?;:,\n\u0964\u0965]+|(?<![\p{L}\p{M}])(?:and|because|so|but|aur|lekin|और|लेकिन)(?![\p{L}\p{M}])/u)
+      .map(canonicalWords)
+      .some((words) => has(words, HAZARD) && has(words, ENDED)),
+  );
 }
 
 /** True when every sentence is a plain statement about the past or present. */

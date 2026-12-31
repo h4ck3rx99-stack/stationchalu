@@ -110,3 +110,27 @@ Above 80% it stops asking and acts, after two questions.
 1. *Does it catch every danger?* No. It matches words. In the last round our evaluator wrote 58 new danger messages, and it caught 57. It missed "something popped and there was a bang". The first round missed 9 of 48, and we fixed those.
 2. *Why treat silence as danger?* A needless technician visit costs money. A missed battery fire can cost a life.
 3. *Who approved these rules?* We did, carefully, but they are assumptions. Battery Smart's safety team must review them before any real use.
+
+## T4: The closing gate
+
+**What it does.** This is the heart of the project. A case closes only when live readings show every affected slot really charging for 3 full simulated minutes. Tapping "Fixed" does not close anything. It only starts the test.
+
+**Why it is built this way.**
+- Six things must hold together: fresh readings, normal supply voltage, current flowing, charge rising, normal temperatures and no error code. "Unknown" never counts as a pass.
+- One function decides whether a case may close, and only one place in the code can create a "closed" event. A test scans the code to prove it.
+- If the test fails, it says why at once, such as "Slot 3: no current, 0 A".
+- Any repair or battery swap restarts the 3 minutes, so old good readings cannot be reused.
+
+**Worked example.** Slot 3's charger is repaired at 600 s. Readings arrive every 5 seconds. From 600 s to 780 s that is 180 seconds and 37 readings, with about 7.9 A flowing and the charge rising from 46.7% to 48.2%. If everything else is normal, it passes. At 779 s it would still be waiting: 179 seconds is not enough, and there is a test for exactly that.
+
+**What independent testing caught.** The first version passed 343 of its own tests, and the reviewer approved it. A separate evaluator, told to break it, still found real bugs:
+1. **The shrinking case.** Someone reported a problem without naming a slot, so all 8 slots had to be tested. A later report about slot 2 shrank the case to slot 2. It closed while slot 5 was still broken. *Now* a case can only ever add slots.
+2. **The hidden hazard.** A case about slot 3 closed while another case at the same station had an active smoke report. *Now* nothing at a station closes while any hazard there is open.
+3. **The stuck case.** The fix for these caused the opposite problem: a repaired case could get stuck and never close. *Now* tests also prove that a repaired station can always close.
+
+All three are permanent tests that must never be removed. The lesson: people who write code test what they thought of. Someone else has to test what they did not.
+
+**Questions a judge might ask**
+1. *How sure are you that it cannot close a broken station?* No tested path does it. In the last round the evaluator ran 4,600 random case histories with 5,987 cases, and none closed while broken or got stuck. That is strong evidence in a simulation, not a proof about real stations.
+2. *What can it still miss?* A fault that starts in the last 5 seconds before closing, because readings arrive every 5 seconds. If the slot fails again within 24 hours, the same case reopens.
+3. *Could the AI close a case?* No. It has no way to do it. The AI can only turn a report into facts and write short, checked texts.
