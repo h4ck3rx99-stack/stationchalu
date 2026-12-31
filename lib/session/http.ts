@@ -1,9 +1,12 @@
 /** The two API calls as plain Request and Response, so that tests need no server. */
 import { wordsInBody, wordsInBrokenBody, type AppState, type HazardWords, type Reason } from "../engine";
+import { DatabaseDown, getDb } from "../db";
 import { parseCommand } from "./parse";
 import { Busy, SESSION_LIFETIME_MS, createSession, deleteSession, withSession, type View } from "./service";
 
 export const SESSION_COOKIE = "stationchalu_session";
+/** The code for a missing or silent database. The screens know it. */
+export const DATA_UNREACHABLE = "data_unreachable";
 const MAX_BODY_BYTES = 8_000;
 const NOTHING_ASKED = { command: null, words: null } as const;
 
@@ -24,8 +27,8 @@ export interface CommandReply {
 
 const HEADERS = { "Cache-Control": "private, no-cache", Vary: "Cookie" } as const;
 
-function fail(status: number, code: string, message: string): Response {
-  return Response.json({ ok: false, error: { code, message } }, { status, headers: { ...HEADERS, "Cache-Control": "no-store" } });
+function fail(status: number, code: string, message: string, more: { readonly danger?: true } = {}): Response {
+  return Response.json({ ok: false, notice: null, reason: null, error: { code, message }, ...more }, { status, headers: { ...HEADERS, "Cache-Control": "no-store" } });
 }
 
 function sessionId(request: Request): string | null {
@@ -40,11 +43,16 @@ function cookie(id: string): string {
   return `${SESSION_COOKIE}=${id}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_LIFETIME_MS / 1000}`;
 }
 
-async function guarded(work: () => Promise<Response>): Promise<Response> {
+/** `danger` tells whether the request spoke of a danger, which then could not be recorded. */
+async function guarded(work: () => Promise<Response>, danger: () => boolean = () => false): Promise<Response> {
   try {
     return await work();
   } catch (error) {
     if (error instanceof Busy) return fail(503, "busy", "Too many requests at once. Please try again.");
+    if (error instanceof DatabaseDown) {
+      console.error("Database unavailable", error.code);
+      return fail(503, DATA_UNREACHABLE, "We cannot reach the station data right now. Try again.", danger() ? { danger: true } : {});
+    }
     console.error("API error", error);
     return fail(500, "internal", "Something went wrong on the server. Please try again.");
   }
@@ -114,6 +122,7 @@ async function failWithWords(id: string | null, words: HazardWords | null, statu
 }
 
 export function handleCommand(request: Request): Promise<Response> {
+  let danger = false;
   return guarded(async () => {
     // Only a script on our own page can send this type, so other sites cannot send commands.
     if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
@@ -121,6 +130,7 @@ export function handleCommand(request: Request): Promise<Response> {
     }
     const id = sessionId(request);
     const { text, cut } = await readBody(request);
+    danger = wordsInBrokenBody(text) !== null;
     if (cut) return failWithWords(id, wordsInBrokenBody(text), 413, "too_long", "The command is too long.");
     let body: unknown;
     try {
@@ -130,6 +140,9 @@ export function handleCommand(request: Request): Promise<Response> {
     }
     // Before anything can refuse the command.
     const words = wordsInBody(body);
+    danger = words !== null;
+    // Also for a visitor without a session: "load the page again" would not help while there is no data.
+    await getDb();
     const parsed = parseCommand(body);
     if (!parsed.ok) return failWithWords(id, words, 400, "bad_command", parsed.message);
     const { command } = parsed;
@@ -156,5 +169,5 @@ export function handleCommand(request: Request): Promise<Response> {
       return Response.json(reply, { status: refused ? 409 : 200, headers: { ...HEADERS, ETag: view.etag } });
     });
     return response ?? fail(401, "no_session", "There is no session. Load the page again.");
-  });
+  }, () => danger);
 }

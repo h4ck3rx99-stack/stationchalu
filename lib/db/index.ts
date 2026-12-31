@@ -1,27 +1,49 @@
-import type { SqlClient } from "./client";
-import { createDb, type Db } from "./store";
+import { DatabaseDown, type SqlClient } from "./client";
+import { createDb, type Db, type Storage } from "./store";
 
+export { DatabaseDown } from "./client";
 export type { Db, EventRow, LoadedSession, Storage } from "./store";
 
 /** Kept on globalThis, so a code reload in development does not open the database twice. */
 const shared = globalThis as typeof globalThis & { stationChaluDb?: Promise<Db> };
 
-async function open(): Promise<Db> {
+/**
+ * In production a session in memory would be lost, or split over several
+ * servers, without a word. So it is refused there, except for the browser tests,
+ * which ask for it. On the live host even that does not count.
+ */
+function mayUseMemory(): boolean {
+  if (process.env.NODE_ENV !== "production") return true;
+  return process.env.ALLOW_MEMORY_STORAGE === "1" && !process.env.VERCEL;
+}
+
+async function connect(): Promise<{ client: SqlClient; storage: Storage }> {
+  // The only database setting we read, whatever else the host puts beside it.
   const url = process.env.DATABASE_URL;
-  const folder = process.env.NODE_ENV === "development" ? ".pglite" : undefined;
-  let client: SqlClient;
   // Loaded only when needed: PGlite is large, and a deployment never uses it.
-  if (url) client = (await import("./postgres")).postgresClient(url);
-  else client = await (await import("./pglite")).pgliteClient(folder);
-  const db = createDb(client, url || folder !== undefined ? "postgres" : "memory");
-  await db.migrate();
+  if (url) return { client: (await import("./postgres")).postgresClient(url), storage: "postgres" };
+  if (!mayUseMemory()) throw new DatabaseDown("NOT_CONFIGURED");
+  const folder = process.env.NODE_ENV === "development" ? ".pglite" : undefined;
+  return { client: await (await import("./pglite")).pgliteClient(folder), storage: folder === undefined ? "memory" : "postgres" };
+}
+
+async function open(): Promise<Db> {
+  const { client, storage } = await connect();
+  const db = createDb(client, storage);
+  try {
+    await db.migrate();
+  } catch (error) {
+    // The next request opens a new one.
+    void client.close().catch(() => undefined);
+    throw error;
+  }
   return db;
 }
 
 /**
- * The database for this process: Postgres with DATABASE_URL, otherwise PGlite.
- * PGlite keeps its data in `.pglite/` in development and in memory elsewhere,
- * so a deployment without DATABASE_URL loses its sessions at every restart.
+ * The database for this process: Postgres with DATABASE_URL. Without it, PGlite
+ * in `.pglite/` in development and in memory for tests. In production there is
+ * no fallback: it throws `DatabaseDown`.
  */
 export function getDb(): Promise<Db> {
   shared.stationChaluDb ??= open().catch((error: unknown) => {
