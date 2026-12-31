@@ -39,4 +39,5 @@ This is a demo on simulated data. We know about these limits and accept them for
 | A partner who keeps tapping without answering the power question can delay the technician | A total time limit for each question |
 | With two faults at once, a hot charger waiting for its vents to be cleared while the power is out gets no reminder. The step stays on the partner's screen. | The same two messages that an open check gets |
 | If the partner wrongly says that the neighbours have no power, a tripped station is treated as an area power cut | Compare with nearby stations or the power company's outage data |
+| A danger report that could not be sent is kept and sent again, but only in the tab where it was made. Closing that tab loses it. | An app that keeps unsent reports on the phone, and an SMS as a second way |
 | The Hindi was checked by a model, not yet by a person | A review by partners |

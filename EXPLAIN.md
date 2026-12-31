@@ -235,9 +235,10 @@ The builder then found two dead ends while writing tests that check whether an o
 
 **Worked example.** The supply goes. After 10 simulated minutes the phone asks "Is the power back?" The partner says No, then says that the neighbours have power. So the problem is at the station, and a technician is sent. If the neighbours are dark too, the app waits and asks again every 10 minutes.
 
-**What independent testing caught.** Both bugs below had passed the builder's 2,459 tests, and one reviewer had approved the code.
+**What independent testing caught.** All three bugs below had passed the builders' own tests, and one reviewer had approved the code each time.
 1. A tripped station could wait for ever. The partner truthfully said "No, the power is not back", and the app took that as an area power cut. *Now* it asks about the neighbours.
 2. A power cut could hide a failed repair. If the power went while a repair was being checked, a failure afterwards was not counted, and the partner was offered the same swap again. *Now* the case remembers which repair was interrupted.
+3. A danger reported while the database was down was forgotten when it came back: the advice and the 112 button disappeared, and no technician was sent. *Now* the advice stays, and the phone sends the report again until the server has it. A repeated command is never applied twice.
 
 **Questions a judge might ask**
 1. *What if the partner closes the app?* Then nothing runs. This demo works only while a screen is open. A real service needs a background job and an SMS or a phone call. It is the first item in the README's known limits.
