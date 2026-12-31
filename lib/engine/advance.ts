@@ -6,7 +6,7 @@
 import { causeReason } from "../../core/case/rules";
 import { causeFromReason, reportFailure, transition, type CaseView, type Command, type TransitionResult } from "../../core/case";
 import { choose } from "../../core/dispatch/choose";
-import { physicalView } from "../../core/sim";
+import { physicalView, simTimeAt } from "../../core/sim";
 import { hazardFromReading } from "../../core/safety";
 import {
   SLOT_COUNT,
@@ -21,6 +21,7 @@ import { closeCase, evaluateGate, type GateAction, type GateFailure, type GateRe
 import { isCoolingAfterSignOff, lastKnownIfSilent } from "./cooling";
 import { fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
+import { openPowerQuestion, powerStep } from "./power";
 import { traffic, trafficEvents } from "./rerouting";
 import { HOME_STATION_ID, STATIONS } from "./scenario";
 import { notice, readAsEmpty } from "./sensors";
@@ -209,9 +210,14 @@ const NO_READINGS: CommandBody = {
   reason: "No readings for 10 minutes, and the partner cannot go on.",
 };
 
-const CANNOT_SEE_POWER: CommandBody = {
+const NOBODY_ANSWERS: CommandBody = {
   type: "send_technician",
-  reason: "No readings for 10 minutes, so nobody would see the power return.",
+  reason: "No readings, and no answer to 2 messages about the power.",
+};
+
+const STILL_SILENT: CommandBody = {
+  type: "resume_diagnosis",
+  reason: "The partner says the power is back, but the station still sends no readings.",
 };
 
 /** The partner asked during the check that is running now, but it could not end then. */
@@ -248,11 +254,24 @@ async function looksNormalAgain(world: World, view: CaseView): Promise<boolean> 
   return !looksNormal(await world.before(called.seq).reading(), view.plan.slots);
 }
 
+/** Silence during a wait for power: ask the partner, and never send a technician for the silence alone. */
+async function followPower(world: World, view: CaseView, paused: boolean): Promise<boolean> {
+  const step = await powerStep(world, view, paused);
+  if (step.type === "wait") return false;
+  if (step.type === "log") world.append([step.event]);
+  else return run(world, view, step.type === "send" ? NOBODY_ANSWERS : STILL_SILENT).ok;
+  return true;
+}
+
 /** Moves each case one step, if there is a step that needs nobody's input. */
 const caseSteps: Rule = async (world) => {
   const paused = stationPaused(world);
   for (const view of world.openCases) {
-    if (view.hazardStatus === "asking") continue;
+    if (view.hazardStatus === "asking") {
+      // The danger comes first, so an open question about the power goes away.
+      if (openPowerQuestion(world, view) !== null && (await followPower(world, view, true))) return true;
+      continue;
+    }
     switch (view.state) {
       case "REPORTED":
       case "REOPENED":
@@ -295,8 +314,7 @@ const caseSteps: Rule = async (world) => {
       case "WAITING_POWER":
         if (!paused && view.technicianRequested) return run(world, view, ASKED_FOR).ok;
         if ((await world.reading()).supplyPresent === true && run(world, view, { type: "power_returned" }).ok) return true;
-        // Nobody would see the power return. A silent station is a fault of its own.
-        if (!paused && (await isSilent(world, view, [])) && run(world, view, CANNOT_SEE_POWER).ok) return true;
+        if (await followPower(world, view, paused)) return true;
         break;
       case "VERIFYING": {
         // A request from before this check was for the visit that led to it.
@@ -392,6 +410,10 @@ export async function advance(world: World): Promise<void> {
 export function nextDeadline(world: World): SimTime {
   const times = [
     ...world.openCases.flatMap((view) => (view.hazardStatus === "asking" ? (view.hazardDeadline ?? []) : [])),
+    ...world.openCases.flatMap((view) => {
+      const deadline = openPowerQuestion(world, view)?.deadlineServerTime;
+      return deadline === undefined ? [] : Math.ceil(simTimeAt(world.clock, deadline));
+    }),
     ...traffic(world).reservations.filter((each) => each.status === "held").map((each) => each.expiresAtSimTime),
   ];
   return Math.min(Infinity, ...times);

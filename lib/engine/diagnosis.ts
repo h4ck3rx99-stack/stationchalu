@@ -37,7 +37,7 @@ import {
   type SlotReading,
   type StationReading,
 } from "../../core/types";
-import type { NewLogEvent } from "./events";
+import type { NewLogEvent, PowerQuestionAskedEvent, PowerQuestionClosedEvent } from "./events";
 import { notice, readAsEmpty } from "./sensors";
 import type { World } from "./world";
 
@@ -110,8 +110,30 @@ function askedChecks(world: World, view: CaseView): CheckHistory {
   return { currentRound: view.round, asked: asks(world, view).map((ask) => ask.check) };
 }
 
+/**
+ * Where a wait for power last ended with the partner saying that it is back.
+ * What was seen before that describes the power cut, not what is wrong now.
+ */
+function powerBack(world: World, view: CaseView): PowerQuestionClosedEvent | null {
+  const start = episodeStart(view);
+  const resumed = stateChanges(view).findLast(
+    (change) => change.from === "WAITING_POWER" && change.to === "DIAGNOSING" && change.seq > start,
+  );
+  if (resumed === undefined) return null;
+  return world.events.findLast((event): event is PowerQuestionClosedEvent =>
+    event.type === "power_question_closed" && event.caseId === view.caseId && event.seq < resumed.seq && event.outcome === "yes") ?? null;
+}
+
 function answers(world: World, view: CaseView): AnswerObservation[] {
-  const since = episodeStart(view);
+  const back = powerBack(world, view);
+  // Power in the area is the same fact as power at the neighbours.
+  const said: AnswerObservation[] = back === null ? [] : [
+    { kind: "answer", caseId: view.caseId, checkId: "check_neighbour_power", slot: null, answer: "yes", detail: null, observedAtSimTime: back.simTime },
+  ];
+  return [...said, ...checkAnswers(world, view, back?.seq ?? episodeStart(view))];
+}
+
+function checkAnswers(world: World, view: CaseView, since: number): AnswerObservation[] {
   const askedAt = new Map(asks(world, view).map((ask) => [ask.answerSeq, ask.askedAt]));
   return view.timeline.flatMap(({ event, accepted }) =>
     accepted && event.type === "check_answered" && event.seq > since
@@ -318,6 +340,11 @@ export function openDangerQuestion(world: World, view: CaseView): string | null 
   return view.hazardStatus === "asking" ? questionId(world, lastEvent(view, "hazard_question_asked")) : null;
 }
 
+/** Names one message that asks whether the power is back. The next message has another id. */
+export function powerQuestionId(world: World, asked: PowerQuestionAskedEvent): string | null {
+  return questionId(world, asked.seq);
+}
+
 /**
  * Event numbers start again after a reset, but the seed of the session is new
  * and random. Together they never name two questions. Hashed, so that the id
@@ -380,7 +407,9 @@ export async function nextStep(world: World, view: CaseView): Promise<NextStep> 
     return (await ifStillSafe(world, view, pending)).blocked === null ? { type: "wait" } : technician;
   }
 
-  const allowed = (await permissions(world, view)).filter((each) => each.allowed).map((each) => each.check);
+  // Whether the area has power was answered a moment ago.
+  const known = powerBack(world, view) === null ? null : "check_neighbour_power";
+  const allowed = (await permissions(world, view)).filter((each) => each.allowed && each.check.id !== known).map((each) => each.check);
   const asked = askedChecks(world, view);
   const next = nextCheck(causes, allowed, asked);
   const stop = shouldStop(causes, allowed, asked);

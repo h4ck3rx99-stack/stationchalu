@@ -4,6 +4,7 @@ import {
   CHECKS,
   HAZARD_ITEMS,
   classifyReport,
+  type PowerAnswer,
   type HazardAnswer,
 } from "../../core/safety";
 import { physicalView } from "../../core/sim";
@@ -16,12 +17,13 @@ import {
 } from "../../core/types";
 import { failuresNow, lookAtGate, report, run } from "./advance";
 import { stillHot } from "./cooling";
-import { compareSwap, fixCheck, focusSlot, openDangerQuestion, openQuestion, pendingCheck, ranking, stationPaused, suspectBattery } from "./diagnosis";
+import { compareSwap, fixCheck, focusSlot, openDangerQuestion, openQuestion, pendingCheck, powerQuestionId, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { faultsInPlace } from "./facts";
 import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
 import { slotInText } from "./words";
 import { actionReason, factsOnly, failureReason, type Reason } from "./reasons";
 import { activeJob } from "./jobs";
+import { closeQuestion, openPowerQuestion } from "./power";
 import { HOME_STATION_ID } from "./scenario";
 import { notice } from "./sensors";
 import type { World } from "./world";
@@ -42,6 +44,8 @@ export type EngineCommand =
     }
   /** `answer` is yes, not_sure, no, or the id of an item in the list, which means yes. */
   | { readonly type: "answer_hazard_question"; readonly caseId: string | null; readonly answer: string; readonly questionId: string | null }
+  /** Whether the power is back, asked while the station sends no readings. */
+  | { readonly type: "answer_power_question"; readonly caseId: string | null; readonly answer: PowerAnswer; readonly questionId: string | null }
   | { readonly type: "say_fixed"; readonly caseId: string | null }
   | { readonly type: "request_technician"; readonly caseId: string | null }
   | { readonly type: "technician_arrive"; readonly caseId: string | null }
@@ -209,6 +213,17 @@ function answerHazard(world: World, command: Extract<EngineCommand, { type: "ans
     if (!result.ok) return fromTransition(result);
   }
   return done;
+}
+
+/** Only what the partner says. What follows from it is decided in `advance`. */
+function answerPower(world: World, command: Extract<EngineCommand, { type: "answer_power_question" }>): Outcome {
+  const view = pickCase(world, command.caseId, (each) => openPowerQuestion(world, each) !== null);
+  if (view === undefined) return noCase;
+  const open = openPowerQuestion(world, view);
+  if (open === null) return refuse("power_question_over", "This question is not open any more. Please look again.");
+  if (command.questionId !== null && command.questionId !== powerQuestionId(world, open)) return questionChanged;
+  world.append([closeQuestion(world, view, command.answer)]);
+  return { ...done, caseId: view.caseId };
 }
 
 /**
@@ -424,6 +439,8 @@ async function applyCommand(world: World, command: EngineCommand): Promise<Outco
       return answerCheck(world, command);
     case "answer_hazard_question":
       return answerHazard(world, command);
+    case "answer_power_question":
+      return answerPower(world, command);
     case "say_fixed":
       return sayFixed(world, command.caseId);
     case "request_technician": {

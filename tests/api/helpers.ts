@@ -194,9 +194,29 @@ export function waitingFor(state: AppState): { id: string; for: string | null }[
     else if (view.partnerFix !== null) reason = "partner fix";
     else if (partnerActions.length > 0) reason = "battery";
     else if (view.state === "WAITING_POWER" && state.readings.supplyPresent === false) reason = "power";
+    else if (view.power?.question) reason = "power question";
     else if (hazard !== undefined && hazard.id !== view.id && job(hazard.id)) reason = "technician for the hazard";
     return { id: `${view.id} ${view.state}`, for: reason };
   });
+}
+
+/**
+ * A power cut that the partner has confirmed, at this clock speed. With `silent`
+ * the router is down too, so that no readings come.
+ */
+export async function powerCut(speed: number, silent = true): Promise<Browser> {
+  const b = new Browser();
+  await b.state();
+  later(777);
+  let state = await b.do({ type: "inject_fault", causeId: "C1" });
+  for (let i = 0; i < 4 && theCase(state).currentCheck !== null; i += 1) {
+    const id = theCase(state).currentCheck?.id;
+    state = await b.do({ type: "answer_check", checkId: id, answer: id === "check_neighbour_power" ? "no" : "not_sure" });
+  }
+  expect(theCase(state).state).toBe("WAITING_POWER");
+  await b.do({ type: "set_speed", speed });
+  if (silent) await b.do({ type: "inject_fault", causeId: "C10" });
+  return b;
 }
 
 /** Nobody does anything for this many simulated minutes. The screens keep polling. */

@@ -34,6 +34,7 @@ describe("B1: hazard words are never lost", () => {
     repair: { faultId: "fault-1" },
     set_speed: { speed: 5 },
     report: { text: "not charging", slot: 3 },
+    answer_power_question: { answer: "yes", questionId: "x" },
     answer_check: { checkId: "look_slot_light", answer: "not_sure", detail: "ok", questionId: "1" },
     answer_hazard_question: { answer: "no", questionId: "1" },
     say_fixed: {},
