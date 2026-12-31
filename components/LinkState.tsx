@@ -66,12 +66,13 @@ export function Waking({ seen }: { seen: ReactNode }) {
 
 const SHOWN_CHANGES = 3;
 
-export function Away({ changes, onClose }: { changes: NonNullable<Snapshot["away"]>; onClose: () => void }) {
+/** `compact`: beside the advice for a danger, which must keep its room down to the button for 112. */
+export function Away({ changes, compact = false, onClose }: { changes: NonNullable<Snapshot["away"]>; compact?: boolean; onClose: () => void }) {
   return (
-    <div role="status" data-testid="away" className="flex items-center gap-3 border-b-2 border-steel-deep bg-marigold-tint px-3 py-2 leading-tight">
-      <div className="min-w-0 flex-1">
+    <div role="status" data-testid="away" className={`flex shrink-0 items-center gap-3 border-b-2 border-steel-deep bg-marigold-tint px-3 leading-tight ${compact ? "py-1 text-sm" : "py-2"}`}>
+      <div className={`min-w-0 flex-1 ${compact ? "max-h-24 overflow-y-auto" : ""}`} {...(compact ? { tabIndex: 0, role: "region", "aria-label": LINK.away.en } : {})}>
         <p className="font-bold"><Both words={LINK.away} gap="inline" /></p>
-        <ul>{changes.slice(0, SHOWN_CHANGES).map((words) => <li key={words.en} className="mt-1"><Both words={words} /></li>)}</ul>
+        <ul>{changes.slice(0, SHOWN_CHANGES).map((words) => <li key={words.en} className={compact ? "" : "mt-1"}><Both words={words} /></li>)}</ul>
         {changes.length > SHOWN_CHANGES && <p className="mt-1 text-sm"><Both words={LINK.more} /></p>}
       </div>
       <button type="button" className="min-h-11 shrink-0 rounded-md bg-ink px-4 font-semibold text-white" onClick={onClose}><Both words={LINK.okay} /></button>
