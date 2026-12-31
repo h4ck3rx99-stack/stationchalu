@@ -95,7 +95,8 @@ test("rerouted drivers are on the map and in the list, and the danger is on top"
     const station = await ops.getByTestId(`line-sim-driver-${driver}`).getAttribute("data-to");
     await expect(line).toContainText(`sent to Station ${station?.slice(-1)}`);
   }
-  await expect(ops.getByTestId("stock")).toContainText("has a fault");
+  await expect(ops.getByTestId("stock")).toContainText("Fault shown");
+  await expect(ops.getByTestId("map-sim-station-1")).toContainText("Fault shown");
 
   // A danger that starts later goes above the older case.
   await page.request.post("/api/command", { data: { type: "report", text: "slot 6 se dhuan nikal raha hai", slot: 6 } });
@@ -228,4 +229,14 @@ test("after a note about a danger, signing off asks once more, with Not yet firs
   await button(card, "Yes, it is safe").click();
   await expect.poll(() => sent.map((each) => each.type)).toEqual(["sign_off"]);
   await expect(job(card)).toHaveAttribute("data-status", "done");
+});
+
+test("a report alone is an open case, not a fault, in the list and on the map", async ({ page }) => {
+  await open(page);
+  await page.request.post("/api/command", { data: { type: "report", text: "चार्ज नहीं हो रही", slot: 3 } });
+  const ops = await also(page, "/operations", LAPTOP);
+  await expect(ops.getByTestId("station-line")).toHaveText("Open case");
+  await expect(ops.getByTestId("map-sim-station-1")).toContainText("Open case");
+  await expect(ops.getByTestId("stock")).not.toContainText(/fault/i);
+  await expectAccessible(ops);
 });

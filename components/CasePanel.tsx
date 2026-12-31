@@ -123,11 +123,9 @@ function Response({ state, view }: { state: AppState; view: CaseStateView }) {
   const technician = state.technicians.find((each) => each.id === job?.technicianId);
   const moved = view.state === "CLOSED" ? [] : state.drivers.filter((each) => each.status !== "on_the_way");
   if (job === undefined && !view.noTechnicianFree && moved.length === 0) return null;
-  // Called off because the readings were good before the technician arrived.
-  const spared = job?.status === "cancelled" && view.state === "CLOSED";
   const status = job === undefined ? "" : {
     assigned: "sent", en_route: "on the way", on_site: "at the station", done: "came to the station",
-    cancelled: spared ? "was called, but the station charged again before arrival" : "was called off",
+    cancelled: "was called, but the readings closed the case before arrival",
   }[job.status];
   const part = job?.suggestedPart ?? null;
   return (
@@ -241,9 +239,9 @@ export function CasePanel({ state, view, before, refused, old }: Props) {
     return (
       <div className="flex min-h-full flex-col gap-3" data-testid="case" data-state="none">
         <h2 className="text-lg font-bold">Case</h2>
-        <p className="text-2xl font-bold leading-tight">No open case. All 8 slots are fine.</p>
+        <p className="text-2xl font-bold leading-tight">No open case.</p>
         <p className="max-w-prose text-lg leading-snug text-ink-soft">
-          When something breaks, the likely causes appear here, with what points to each.
+          When a problem is reported, or the readings show one, the likely causes appear here, with what points to each.
         </p>
         <section aria-labelledby="rule-title" className="mt-2 max-w-md">
           <h3 id="rule-title" className="text-xl font-bold leading-tight">Saying “fixed” never closes a case</h3>
@@ -258,7 +256,7 @@ export function CasePanel({ state, view, before, refused, old }: Props) {
     );
   }
   const slots = view.affectedSlots.length === 0 ? "whole station" : `slot ${view.affectedSlots.join(", ")}`;
-  const title = view.state === "TECHNICIAN" && view.jobCardId !== null ? "A technician is on this case" : CASE_TITLES[view.hazard.status === "asking" ? "HAZARD" : view.state];
+  const title = view.state === "TECHNICIAN" && view.jobCardId !== null ? "A technician is on this case" : view.hazard.status === "asking" ? "Possible danger: all checks are stopped" : CASE_TITLES[view.state];
   const Icon = view.state === "CLOSED" ? CheckIcon : view.state === "HAZARD" || view.hazard.status === "asking" ? WarningIcon : null;
   const look = view.state === "CLOSED" ? "text-leaf" : Icon === WarningIcon ? "text-brick" : "";
   return (

@@ -1,4 +1,4 @@
-import type { SlotReading } from "../core/types";
+import { THRESHOLDS, type SlotReading } from "../core/types";
 import type { PhysicalView } from "../core/sim";
 import { BoltIcon, EmptyIcon, FullIcon, LampOffIcon, WarningIcon } from "./icons";
 
@@ -28,7 +28,10 @@ export function SlotCard({ reading, there }: { reading: SlotReading; there: Phys
   const { slot, current, soc, voltage, batteryTemp, chargerTemp, errorCode } = reading;
   const silent = [current, soc, voltage, batteryTemp, chargerTemp, reading.status].every((value) => value === null);
   const failed = errorCode !== null && errorCode !== "none";
-  const { word, Icon, look } = LIGHTS[there.light];
+  // The light can be green while nothing flows. Then it is only a green light.
+  const idle = there.light === "charging" && current !== null && current <= THRESHOLDS.minChargingCurrentA;
+  const { Icon, look } = LIGHTS[there.light];
+  const word = idle ? "Green light" : LIGHTS[there.light].word;
   const wrong = there.light === "fault" || there.light === "off";
   return (
     <li aria-label={`Slot ${slot}`} data-testid={`slot-${slot}`}

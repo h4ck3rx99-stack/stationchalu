@@ -1,5 +1,6 @@
 import type { AppState } from "../lib/engine";
 import { mapFrame, mapKm } from "../lib/client/ops";
+import { STATION_LINES, isCrossed, stationLine } from "../lib/i18n/stations";
 
 const WIDTH = 520;
 const HEIGHT = 560;
@@ -37,7 +38,8 @@ export function StationMap({ state }: { state: AppState }) {
         })}
         {stations.map((station) => {
           const { x, y, far } = frame.at(station.location);
-          const down = station.status !== "operational";
+          const line = stationLine(state, station.id);
+          const down = isCrossed(line);
           // Beside the square, or below it where the right edge is near.
           const below = x > WIDTH - 120;
           const [tx, ty, anchor] = below ? [x, y + 35, "middle" as const] : [x + 24, y - 1, "start" as const];
@@ -49,7 +51,7 @@ export function StationMap({ state }: { state: AppState }) {
                 : <text x={x} y={y + 7} textAnchor="middle" className="figures fill-ink text-[20px] font-bold">{station.chargedStock}</text>}
               <text x={tx} y={ty} textAnchor={anchor} className="fill-ink text-[15px] font-bold">{station.id === HOME ? "Station 1" : station.name}</text>
               <text x={tx} y={ty + 16} textAnchor={anchor} className={`text-[13px] font-semibold ${down ? "fill-brick" : "fill-ink-soft"}`}>
-                {down ? (station.status === "blocked" ? "blocked" : "has a fault") : far ? `${mapKm(state.station.location, station.location).toFixed(0)} km away` : `${station.chargedStock} charged`}</text>
+                {line !== null ? STATION_LINES[line].en : far ? `${mapKm(state.station.location, station.location).toFixed(0)} km away` : `${station.chargedStock} charged`}</text>
             </g>
           );
         })}
@@ -68,7 +70,7 @@ export function StationMap({ state }: { state: AppState }) {
         <text x={28 + 2 * frame.perKm} y={HEIGHT - 16} className="fill-ink text-[14px] font-semibold">2 km</text>
         <text x={WIDTH - 18} y={HEIGHT - 16} textAnchor="end" className="fill-ink text-[14px] font-semibold">North is up</text>
       </svg>
-      <figcaption className="mt-1 text-sm leading-tight text-ink-soft"><strong>Simulated map.</strong> Places are made up. Lines are straight, not roads. The number is the charged batteries. A dashed station is further away than drawn.</figcaption>
+      <figcaption className="mt-1 text-sm leading-tight text-ink-soft"><strong>Simulated map.</strong> Places are made up. Lines are straight, not roads. The number is the charged batteries. A red cross is a danger, or a fault in the newest reading. A dashed station is further away than drawn.</figcaption>
     </figure>
   );
 }

@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CASE_STATES, JOB_CARD_STATUSES, UNSERVED_REASONS, type JobCard } from "../../core/types";
+import { CASE_STATES, HAZARD_STATUSES, JOB_CARD_STATUSES, SLOT_NUMBERS, UNSERVED_REASONS, type JobCard, type SlotReading, type StationReading } from "../../core/types";
 import type { Db } from "../../lib/db";
 import type { AppState, CaseStateView, DriverState, ShownAction } from "../../lib/engine";
 import { jobLine, stepsFor } from "../../lib/client/ops";
 import { driverWords } from "../../lib/i18n/drivers";
 import { JOB } from "../../lib/i18n/jobs";
+import { STATION_LINES, isCrossed, stationLine } from "../../lib/i18n/stations";
 import type { Words } from "../../lib/i18n/reasons";
 import { Browser, MINUTE, later, startServer, stopServer, theCase } from "../api/helpers";
 
@@ -126,5 +127,72 @@ describe("the line on a job card is true for every job status, case state and op
     // Somebody on the way can always say that they have arrived, somebody there can never.
     expect(/reach the station|at the station\.$/.test(text) && !/step/.test(text)).toBe(status === "assigned" || status === "en_route");
     if (/before you arrived/.test(text)) expect(status).toBe("cancelled");
+  });
+});
+
+describe("a station's status says only what the state proves, for every reading, case state and danger", () => {
+  let good: StationReading;
+  beforeAll(async () => {
+    good = (await new Browser().state()).readings;
+  });
+  const slot3 = (change: Partial<SlotReading>): StationReading => ({ ...good, slots: { ...good.slots, 3: { ...good.slots[3], ...change } } });
+  const nothing = { voltage: null, current: null, soc: null, batteryTemp: null, chargerTemp: null, status: null, errorCode: null };
+  const silent = (): StationReading => ({
+    ...good, supplyVoltage: null, supplyPresent: null, networkUp: null,
+    slots: Object.fromEntries(SLOT_NUMBERS.map((slot) => [slot, { ...good.slots[slot], ...nothing }])) as StationReading["slots"],
+  });
+  const readings: Record<string, { make: () => StationReading; shows: "fault" | "nothing" | "good" }> = {
+    good: { make: () => good, shows: "good" },
+    "one slot missing": { make: () => slot3(nothing), shows: "good" },
+    "full battery without current": { make: () => slot3({ status: "full", soc: 100, current: 0 }), shows: "good" },
+    "empty slot": { make: () => slot3({ status: "idle", soc: null, current: 0, batteryTemp: null, voltage: 0 }), shows: "good" },
+    "no current": { make: () => slot3({ status: "charging", soc: 40, current: 0 }), shows: "fault" },
+    "error code": { make: () => slot3({ status: "fault", errorCode: "E20" }), shows: "fault" },
+    "hot battery": { make: () => slot3({ batteryTemp: 62 }), shows: "fault" },
+    "supply off": { make: () => ({ ...good, supplyPresent: false, supplyVoltage: 0 }), shows: "fault" },
+    "supply low": { make: () => ({ ...good, supplyVoltage: 185 }), shows: "fault" },
+    silent: { make: silent, shows: "nothing" },
+  };
+  const table = Object.keys(readings).flatMap((reading) =>
+    [null, ...CASE_STATES].flatMap((caseState) => (caseState === null ? [null] : HAZARD_STATUSES).map((hazard) => ({ reading, caseState, hazard }))));
+
+  it.each(table)("$reading, case $caseState, danger $hazard", ({ reading, caseState, hazard }) => {
+    const { make, shows } = readings[reading];
+    const base = theCase(sample);
+    const cases = caseState === null ? [] : [{ ...base, state: caseState, hazard: { ...base.hazard, status: hazard ?? "none" } }];
+    const line = stationLine({ station: sample.station, readings: make(), cases }, sample.station.id);
+    if (line !== null) bothLanguages(STATION_LINES[line]);
+
+    const open = caseState !== null && caseState !== "CLOSED";
+    const danger = open && (hazard === "active" || (caseState === "HAZARD" && hazard !== "asking"));
+    expect(line === "danger").toBe(danger);
+    if (line === "fault_shown") expect(shows).toBe("fault");
+    if (shows === "fault" && !danger) expect(line).toBe("fault_shown");
+    expect(line === "no_contact").toBe(shows === "nothing" && !danger);
+    if (line === "not_proven") expect(caseState).toBe("VERIFYING");
+    if (line === "open_case") expect(open && caseState !== "VERIFYING").toBe(true);
+    // Good readings and nothing open: nothing to say.
+    if (shows === "good" && !open) expect(line).toBeNull();
+    expect(isCrossed(line)).toBe(danger || (shows === "fault"));
+    // Nothing is known of the other stations but their stock.
+    expect(stationLine({ station: sample.station, readings: make(), cases }, "sim-station-2")).toBeNull();
+  });
+
+  it("a report alone is an open case, and a repaired slot is not a fault while it is checked", async () => {
+    const line = (state: AppState) => stationLine(state, state.station.id);
+    const reported = new Browser();
+    await reported.state();
+    expect(line(await reported.do({ type: "report", text: "चार्ज नहीं हो रही", slot: 3 }))).toBe("open_case");
+
+    const repaired = new Browser();
+    await repaired.state();
+    await repaired.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+    expect(line(await repaired.do({ type: "request_technician" }))).toBe("fault_shown");
+    const id = (await repaired.state()).cases[0].id;
+    await repaired.do({ type: "technician_arrive", caseId: id });
+    await repaired.do({ type: "repair", faultId: "fault-1" });
+    const checking = await repaired.do({ type: "sign_off", caseId: id });
+    expect(checking.cases[0].state).toBe("VERIFYING");
+    expect(line(checking)).toBe("not_proven");
   });
 });

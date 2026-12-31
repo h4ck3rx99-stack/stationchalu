@@ -19,15 +19,15 @@ export const CAUSE_NAMES: Readonly<Record<CauseId, string>> = {
 export const STATION_WIDE: readonly CauseId[] = ["C1", "C2", "C3", "C10"];
 
 export const CASE_TITLES: Readonly<Record<CaseState, string>> = {
-  REPORTED: "Fault reported",
+  REPORTED: "Problem reported",
   DIAGNOSING: "Finding the cause",
-  PARTNER_FIX: "The partner is trying a safe fix",
+  PARTNER_FIX: "A safe fix for the partner to try",
   WAITING_POWER: "Waiting for the power to return",
   TECHNICIAN: "A technician is needed",
   VERIFYING: "Checking the live readings",
   CLOSED: "Closed by the live readings",
   HAZARD: "Danger: all checks are stopped",
-  REOPENED: "The same fault is back",
+  REOPENED: "The case is open again",
 };
 
 export const CHECK_NAMES: Readonly<Record<CheckId, string>> = {

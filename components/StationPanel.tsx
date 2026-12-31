@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CAUSE_IDS, SLOT_NUMBERS, type CauseId, type SlotNumber } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
+import { stepsFor } from "../lib/client/ops";
 import { handsTask } from "../lib/client/view";
 import { CAUSE_NAMES, STATION_WIDE } from "../lib/i18n/names";
 import { useRefusal, type Send } from "./hooks";
@@ -70,7 +71,7 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
       <h3 id="hands-title" className="sr-only">At the station</h3>
       {/* The card always has its place: if it came and went, it would push the buttons below. */}
       {task === null && (job === undefined || view === null) && (
-        <p className={`${ONE_JOB} text-ink-soft`}><HandIcon className="size-7 shrink-0" />Nothing to do by hand right now.</p>
+        <p className={`${ONE_JOB} text-ink-soft`}><HandIcon className="size-7 shrink-0" />The phone asks for nothing by hand right now.</p>
       )}
       {task !== null && (
         <div className={ONE_JOB}>
@@ -78,7 +79,7 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
           <div className="min-w-0 flex-1">
             <p className="font-bold leading-tight">{task.title}</p>
             <p role={refusal === null ? undefined : "alert"} className={`${TWO_LINES} ${refusal === null ? "text-ink-soft" : "font-semibold text-brick"}`}>
-              {refusal?.en ?? (done ? "Done. Look at the slot for a few seconds, then answer on the phone."
+              {refusal?.en ?? (done ? (view?.state === "VERIFYING" ? "Done. The readings are checked now." : "Done. Look at the slot for a few seconds, then answer on the phone.")
                 : (task.sees ?? "At a real station, the partner does this by hand."))}
             </p>
           </div>
@@ -98,8 +99,8 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
                 : (view.state === "HAZARD"
                   ? "Repair it below, then sign the danger off."
                   : view.state === "VERIFYING"
-                    ? "The readings are being checked. Nothing to do."
-                    : "Repair it below. The check starts by itself.")}
+                    ? (stepsFor(job, view).length > 0 ? "A step is still open. The job card says which." : "The readings are being checked.")
+                    : "Repair it below, then sign off.")}
             </p>
           </div>
           {job.status === "en_route"
