@@ -15,6 +15,12 @@ export const CAUSE_NAMES: Readonly<Record<CauseId, string>> = {
   C10: "Station offline only",
 };
 
+/** On the operations screen, when the partner was twice not sure whether the neighbours have power. */
+export const NEEDS_DECISION = {
+  title: "Needs a decision",
+  why: "The partner cannot tell whether this is a power cut in the area or a fault at the station. Please call the partner and decide. To send someone, tap “Ask for a technician” on the partner's phone.",
+} as const;
+
 /** These hit the whole station, so they need no slot. */
 export const STATION_WIDE: readonly CauseId[] = ["C1", "C2", "C3", "C10"];
 
