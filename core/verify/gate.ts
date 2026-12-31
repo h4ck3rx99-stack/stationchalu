@@ -43,19 +43,35 @@ export const SCHEDULE_TOLERANCE = 0.1;
 export const READ_INTERVAL_SIM_MS = 5_000;
 /** A fix gets this long to settle, for example for a hot charger to cool, before it can fail. */
 export const SETTLE_SIM_MS = GATE_HOLD_SIM_MS;
-/** If the gate has not passed by now, the fix has failed. This ends cases that keep flapping. */
+/**
+ * The gate stops here. If fresh readings showed something wrong, the fix has
+ * failed; this ends cases that keep flapping. If they only went missing, we
+ * cannot verify, which says nothing about the fix.
+ */
 export const VERIFY_LIMIT_SIM_MS = 10 * 60 * 1000;
 
 const EPSILON = 1e-9;
 
 export interface GateInput {
-  /** Unfiltered output of TelemetrySource.getReadingHistory. Never hand-picked readings. */
+  /**
+   * Unfiltered output of TelemetrySource.getReadingHistory. Never hand-picked
+   * readings. Best since `verifyingSince`: an action seen only in readings that
+   * are left out is forgotten.
+   */
   readonly history: readonly StationReading[];
   readonly slots: readonly SlotNumber[];
   readonly verifyingSince: SimTime;
   readonly now: SimTime;
   /** Last time each slot was touched: battery moved, repair, reseat, vents. */
   readonly slotChangedAt?: Readonly<Partial<Record<SlotNumber, SimTime>>>;
+  /**
+   * The fault being fixed is the station being offline (C10). Then silence is
+   * the fault itself: the fix has failed if nothing at all has come by the end
+   * of the settle time, or if the station is silent at the limit.
+   */
+  readonly offlineIsTheFault?: boolean;
+  /** The event log already shows something a person must do, so time cannot run out. */
+  readonly waitingOnPerson?: boolean;
 }
 
 /** One reason the gate has not passed, ready to show on screen. */
@@ -86,10 +102,11 @@ export interface GateAction {
 }
 
 /**
- * passed: close the case. failed: the fix did not work. needs_action: a person
- * must do something first. waiting: keep watching.
+ * passed: close the case. failed: fresh readings show the fix did not work.
+ * needs_action: a person must do something first. waiting: keep watching.
+ * cannot_verify: time is up and too few readings came to tell either way.
  */
-export type GateOutcome = "passed" | "failed" | "needs_action" | "waiting";
+export type GateOutcome = "passed" | "failed" | "needs_action" | "waiting" | "cannot_verify";
 
 export interface GateReport extends GateResult {
   readonly outcome: GateOutcome;
@@ -100,6 +117,8 @@ export interface GateReport extends GateResult {
   readonly requiredSimMs: number;
   /** Observation times that filled the window. */
   readonly readingTimes: readonly SimTime[];
+  /** True if no reading with values in it is still fresh. */
+  readonly silent: boolean;
 }
 
 interface Finding {
@@ -315,8 +334,13 @@ function batteryChangedAt(readings: readonly StationReading[], slots: readonly S
   return changed;
 }
 
+/** False when a reading says nothing about the battery in this slot: not if it is full, or even there. */
+function showsBattery(slot: SlotReading): boolean {
+  return slot.status !== null || socOf(slot) !== null;
+}
+
 function batteryAction(slot: SlotReading): GateAction | null {
-  if (slot.status === null && slot.soc === null) return null;
+  if (!showsBattery(slot)) return null;
   const batteryId = slot.battery?.id ?? null;
   if (isFull(slot)) {
     return { slot: slot.slot, action: "replace_full_battery", batteryId,
@@ -333,13 +357,53 @@ function batteryAction(slot: SlotReading): GateAction | null {
   return null;
 }
 
-/** True if the latest reading shows a fault that a different battery would not explain. */
-function failingNow(sample: Sample, slots: readonly SlotNumber[], floor: SimTime): boolean {
-  if (!isFresh(sample, floor) || checkSupply(sample.reading).status !== "pass") return true;
+/**
+ * What a person must do about the battery in a slot, from the newest reading
+ * that says something about it. It stands until a newer one says otherwise:
+ * a lost reading does not change the battery. A changed battery moves `floor`.
+ */
+function standingBatteryAction(samples: readonly Sample[], slot: SlotNumber, floor: SimTime): GateAction | null {
+  const newest = samples.findLast(({ reading }) => {
+    const seenAt = finite(reading.slots[slot].lastSeen);
+    return (
+      seenAt !== null && seenAt >= floor && seenAt <= reading.readAt &&
+      reading.readAt - seenAt <= THRESHOLDS.staleAfterMs &&
+      reading.networkUp !== false && showsBattery(reading.slots[slot])
+    );
+  });
+  return newest === undefined ? null : batteryAction(newest.reading.slots[slot]);
+}
+
+/** True if the station or a slot under test sent nothing at all in this reading. */
+function isBlank(reading: StationReading, slots: readonly SlotNumber[]): boolean {
+  const none = (values: readonly unknown[]): boolean => values.every((value) => value === null || Number.isNaN(value));
+  return (
+    none([reading.supplyVoltage, reading.supplyPresent]) ||
+    slots.some((number) => {
+      const slot = reading.slots[number];
+      return none([slot.current, slot.soc, slot.batteryTemp, slot.chargerTemp, slot.status, slot.errorCode]);
+    })
+  );
+}
+
+/**
+ * True if a reading shows a fault that a different battery would not explain,
+ * in facts that are fresh at `now`. Unknown is not a fault. Each slot is judged
+ * on its own, so one silent slot cannot hide a fault in another.
+ */
+function showsFault(reading: StationReading, slots: readonly SlotNumber[], floor: SimTime, now: SimTime): boolean {
+  const fresh = (lastSeen: SimTime | null): boolean => {
+    const seenAt = finite(lastSeen);
+    return seenAt !== null && seenAt >= floor && seenAt <= reading.readAt && now - seenAt <= THRESHOLDS.staleAfterMs;
+  };
+  if (reading.networkUp === false) return false;
+  if (fresh(reading.lastSeen) && checkSupply(reading).status === "fail") return true;
   return slots.some((number) => {
-    const slot = sample.reading.slots[number];
-    if (batteryAction(slot) === null) {
-      return SLOT_CONDITIONS.some((id) => checkSlot(slot, id).status !== "pass");
+    const slot = reading.slots[number];
+    if (!fresh(slot.lastSeen)) return false;
+    // No current proves a fault only if the battery is known to be able to take one.
+    if (showsBattery(slot) && batteryAction(slot) === null) {
+      return SLOT_CONDITIONS.some((id) => checkSlot(slot, id).status === "fail");
     }
     return (
       checkSlot(slot, "no_active_error_code").status === "fail" ||
@@ -443,11 +507,16 @@ function overWindow(id: GateConditionId, findings: readonly Finding[], complete:
   return complete ? good : { ...good, status: "unknown", message: `${good.message} Good so far.` };
 }
 
-/** Failures before unknowns, then by what matters most to the partner, then by slot. */
-function inShowOrder(found: readonly Found[]): Found[] {
+/**
+ * Failures before unknowns, then by what matters most to the partner, then by
+ * slot. While readings are missing, that comes first: it explains every unknown.
+ */
+function inShowOrder(found: readonly Found[], waitingForReadings: boolean): Found[] {
+  const first = (item: Found): number => (waitingForReadings && item.id === "readings_fresh" ? 0 : 1);
   return [...found].sort(
     (a, b) =>
       RANK[b.finding.status] - RANK[a.finding.status] ||
+      first(a) - first(b) ||
       SHOW_ORDER.indexOf(a.id) - SHOW_ORDER.indexOf(b.id) ||
       (a.slot ?? 0) - (b.slot ?? 0),
   );
@@ -481,6 +550,17 @@ export function evaluateGate(input: GateInput): GateReport {
   const lastTime = times.at(-1) ?? null;
   const span = firstTime === null || lastTime === null ? 0 : lastTime - firstTime;
 
+  const lastWithValues = usable.reduce<SimTime | null>(
+    (newest, s) =>
+      s.seenAt !== null && isFresh(s, floor) && !isBlank(s.reading, slots) ? Math.max(newest ?? s.seenAt, s.seenAt) : newest,
+    null,
+  );
+  const silent = lastWithValues === null || now - lastWithValues > THRESHOLDS.staleAfterMs;
+  const stillOffline = input.offlineIsTheFault === true && lastWithValues === null;
+  const waitingForReadings =
+    latest === undefined || !isFresh(latest, floor) || isBlank(latest.reading, slots) ||
+    lastWithValues === null || now - lastWithValues > READ_INTERVAL_SIM_MS;
+
   const freshness = ((): Finding => {
     const finding = (status: GateConditionStatus, message: string): Finding => ({
       status, message, measured: seconds(span), unit: "s",
@@ -489,12 +569,13 @@ export function evaluateGate(input: GateInput): GateReport {
     if (new Set(readings.map((r) => r.stationId)).size > 1) {
       return finding("unknown", "Readings from more than one station are mixed.");
     }
-    if (lastTime === null) return finding("unknown", "There are no fresh readings yet.");
+    if (stillOffline) return finding("unknown", "The station is still offline: no readings since this check began.");
+    if (lastWithValues === null) return finding("unknown", "Waiting for readings: none have come since this check began.");
+    if (waitingForReadings) {
+      return finding("unknown", `Waiting for readings: the last complete one was ${seconds(now - lastWithValues)} s ago.`);
+    }
     if (watched.some((sample) => !isFresh(sample, floor))) {
       return finding("unknown", "Some readings are missing or too old.");
-    }
-    if (now - lastTime > READ_INTERVAL_SIM_MS) {
-      return finding("unknown", `The last reading is ${seconds(now - lastTime)} s old.`);
     }
     const problem = scheduleProblem(times);
     if (problem !== null) return finding("unknown", problem);
@@ -554,17 +635,26 @@ export function evaluateGate(input: GateInput): GateReport {
       slot, action: "make_safe", batteryId: null,
       message: `Slot ${slot} is dangerously hot. Keep away and do not touch it; a technician must make it safe.`,
     })),
-    ...(latest === undefined || !isFresh(latest, floor)
-      ? []
-      : slots.flatMap((slot) => batteryAction(latest.reading.slots[slot]) ?? [])),
+    ...slots.flatMap((slot) => standingBatteryAction(usable, slot, floor) ?? []),
   ];
 
   const elapsed = now - floor;
   let outcome: GateOutcome = "waiting";
   if (passed) outcome = "passed";
-  else if (latest !== undefined && elapsed >= SETTLE_SIM_MS && failingNow(latest, slots, floor)) outcome = "failed";
+  else if (latest !== undefined && elapsed >= SETTLE_SIM_MS && showsFault(latest.reading, slots, floor, now)) outcome = "failed";
+  else if (stillOffline && elapsed >= SETTLE_SIM_MS) outcome = "failed";
   else if (actions.length > 0) outcome = "needs_action";
-  else if (elapsed >= VERIFY_LIMIT_SIM_MS) outcome = "failed";
+  else if (input.waitingOnPerson === true) outcome = "waiting";
+  else if (elapsed >= VERIFY_LIMIT_SIM_MS) {
+    const wentWrong =
+      watched.some(({ reading }) => showsFault(reading, slots, floor, reading.readAt)) ||
+      // A full battery also fails this condition, but that is no fault of the station.
+      found.some(({ id, slot, finding }) =>
+        id === "soc_rising" && slot !== null && finding.status === "fail" &&
+        !watched.some(({ reading }) => batteryAction(reading.slots[slot]) !== null));
+    const failed = silent ? input.offlineIsTheFault === true : wentWrong;
+    outcome = failed ? "failed" : "cannot_verify";
+  }
 
   return {
     passed,
@@ -574,7 +664,7 @@ export function evaluateGate(input: GateInput): GateReport {
     windowEndSimTime: lastTime,
     slots,
     outcome,
-    failures: inShowOrder(found).flatMap(({ id, slot, finding }): GateFailure[] =>
+    failures: inShowOrder(found, waitingForReadings).flatMap(({ id, slot, finding }): GateFailure[] =>
       finding.status === "pass"
         ? []
         : [{ conditionId: id, slot, status: finding.status, measured: finding.measured,
@@ -584,6 +674,7 @@ export function evaluateGate(input: GateInput): GateReport {
     heldSimMs: heldFor(usable, slots, floor),
     requiredSimMs: GATE_HOLD_SIM_MS,
     readingTimes: times,
+    silent,
   };
 }
 
