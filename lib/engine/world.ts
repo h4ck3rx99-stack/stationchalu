@@ -40,7 +40,7 @@ export class World {
     this.log = [...events];
     this.core = coreEvents(events);
     this.loaded = events.length;
-    if (telemetry === memory.telemetry) telemetry.load(this.core);
+    if (telemetry === memory.telemetry) telemetry.update(this.core);
   }
 
   get events(): readonly LogEvent[] {
@@ -65,19 +65,18 @@ export class World {
   append(events: readonly NewLogEvent[]): void {
     if (events.length === 0) return;
     for (const event of events) this.log.push({ ...event, seq: this.lastSeq + 1 } as LogEvent);
-    this.changed(Math.min(...events.map((event) => event.simTime)));
+    this.changed();
   }
 
   /** Drops everything after the first `length` events. */
   rollBack(length: number): void {
-    const [first] = this.log.splice(Math.max(length, this.loaded));
-    if (first !== undefined) this.changed(first.simTime);
+    if (this.log.splice(Math.max(length, this.loaded)).length > 0) this.changed();
   }
 
-  private changed(from: SimTime): void {
+  private changed(): void {
     this.core = coreEvents(this.log);
     this.memo = new Map();
-    this.telemetry.update(this.core, from);
+    this.telemetry.update(this.core);
   }
 
   /** Computes once until the log changes. */
