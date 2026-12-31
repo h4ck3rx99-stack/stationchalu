@@ -85,3 +85,28 @@ test("Fixed is no answer to the question about the power, and a typed yes is", a
   await report(page, "bijli aa gayi");
   await expect(phone(page)).toContainText("स्टेशन के चालू होने का इंतज़ार है।");
 });
+
+test("a trip looks like a power cut: after No the neighbours are asked about, with the stored picture, and a technician goes", async ({ page }) => {
+  await open(page, PHONE);
+  await post(page, { type: "report", text: "slot 3 charge nahi ho raha" });
+  await expectScreen(page, "check");
+  await post(page, { type: "inject_fault", causeId: "C2" });
+  await post(page, { type: "set_speed", speed: 60 });
+  await expectScreen(page, "power_question", 20_000);
+  await settled(page);
+  await button(page, HI.no).click();
+  const question = page.getByTestId("check");
+  await expect(question).toContainText("कृपया देखिए, क्या आस-पास की दुकानों में बिजली आ रही है?");
+  await expect(question.locator("img")).toHaveJSProperty("complete", true);
+  expect(await question.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  expect(await page.getByTestId("listen").getAttribute("data-speech")).toContain("आस-पास की दुकानों में");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await settled(page);
+  for (const answer of ["हां, बिजली है", "नहीं, बिजली नहीं है"]) await expect(button(page, answer)).toBeInViewport({ ratio: 1 });
+  await button(page, HI.fixed).click();
+  await expect(phone(page)).toContainText("पहले बताइए, क्या आस-पास की दुकानों में बिजली आ रही है?");
+  await settled(page);
+  await button(page, "हां, बिजली है").click();
+  await expectScreen(page, "technician", 15_000);
+});

@@ -124,7 +124,7 @@ Hazard words are matched by code, in Hindi, Hinglish and English, before any LLM
 - Always show the top 3 causes, what evidence moved them, and what we still do not know.
 
 ### When to send a technician
-Hazard, a cause the partner cannot fix, a failed verification after a partner fix, checks used up, or the partner asking for one. Do **not** send one for C1: watch for power to return instead.
+Hazard, a cause the partner cannot fix, a failed verification after a partner fix, checks used up, or the partner asking for one. Do **not** send one for C1: watch for power to return instead. A power cut looks like a trip in the readings, so if nobody answers, or nobody can tell, one goes after all (section 5).
 
 Choose by skill, likely part in the van, and travel time. The job card carries ranked causes, checks with answers, readings and the suggested part.
 
@@ -160,10 +160,18 @@ If it fails: say which condition failed, lower the belief in the last cause, and
 - **Yes:** give the station 2 simulated minutes to come back. If it is still silent, continue diagnosis in a new round, with the answer as evidence that the area has power. Answers from before it describe the power cut and no longer count.
 - **No answer:** each message stays open for 60 real seconds at any clock speed. The second follows the first at once; after two in a row a technician is sent. Any answer starts the count again.
 - Any message or tap from the partner shows that they are there: the open question stays, with its whole time, and the count starts again. A plain typed yes or no in Hindi, Hinglish or English is the answer, matched by code; anything unclear is not.
-- After a Yes, a check that stays unanswered while the station is still silent follows the same rule of two messages.
+- After a Yes, a check that stays unanswered while the station is still silent follows the same rule of two messages. So does any check that has waited for 10 simulated minutes without known supply.
 - New readings at any time decide instead, and the question goes away. A danger comes first: it takes the question away, and that does not count as no answer.
 
-**A power cut that starts while something is open.** If the supply is gone and C1 is at least 50% likely, an open check, swap, partner fix or verification ends and the case waits for power. Nothing is blamed and nobody is sent. Answers from before the power went do not count while it is gone. The readings cannot tell C1 from C2, so if nobody has said that the area is dark, the partner is asked "Is the power back?" every 10 minutes: **Yes** means the fault is at the station, **No** ends the asking, and no answer sends nobody.
+**A power cut that starts while something is open.** If the supply is gone and C1 is at least 50% likely, an open check, swap, partner fix or verification ends and the case waits for power. Nothing is blamed. Answers from before the power went do not count while it is gone. A fix that was in place or being checked is remembered: if it fails once the power is back, it counts as failed, as it would without the cut. A failure caused only by the missing power does not count.
+
+**A wait for power with readings.** The readings cannot tell C1 from C2, so a wait must never rest on them alone. "Is the power back?" is asked every 10 simulated minutes for as long as the supply is gone.
+- **Yes:** the fault is at the station, so diagnosis goes on (as above).
+- **No** or **Not sure:** the partner may mean the station, so the stored neighbour question follows at once, unless the partner said less than 30 minutes before that the neighbours are dark.
+- **The neighbours have power:** diagnosis goes on with that as evidence, which leads to C2 and a technician.
+- **They have none:** the area is dark. Keep waiting, and ask about the power again after 10 minutes. After 30 minutes this answer is asked for again, because the area may come back while the station does not.
+- **Not sure about the neighbours:** asked once more after 10 minutes. The second time a technician is sent: "The cause of the power loss is not confirmed."
+- **No answer** to two messages in a row, about either question: a technician is sent.
 
 `HAZARD` is reachable from every open state. `HAZARD → VERIFYING` only after technician sign-off, which is refused while a slot is still over a hazard limit and not cooling. `VERIFYING` can return to `DIAGNOSING`. `CLOSED` can only become `REOPENED`, and `REOPENED → DIAGNOSING`.
 
