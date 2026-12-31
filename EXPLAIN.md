@@ -202,3 +202,22 @@ The builder then found two dead ends while writing tests that check whether an o
 1. *Does it work without AI?* Yes. This version uses no AI at all. The phone shows "सामान्य मोड" (basic mode).
 2. *Has a real partner used it?* No. A model checked the Hindi, not yet a person. It has not been tried on a real phone or with a screen reader either.
 3. *Why does it sometimes ask two questions?* One answer leaves the charger fault just under our 80% limit. We kept the limit and did not adjust it for the demo.
+
+## T9: Technician and operations screens
+
+**What it does.** The technician gets a job card on the phone: which station and slot, what part to bring, the likely causes, and which of the partner's answers the readings confirmed. Operations sees all open cases, drivers and stock, with a simple map.
+
+**Why it is built this way.**
+- The technician should arrive with the right part and not repeat the partner's checks.
+- Signing off does not close a case. It starts the reading check, the same as for everyone else.
+- A technician cannot sign off a slot that is hot and not cooling. The card names the slot and the temperature.
+- The map is drawn from made-up coordinates and says so. The lists beside it carry the same information.
+
+**Worked example.** Slot 3's charger fails. Driver A goes to Station 2, 1.3 km by road, with about 3 minutes' wait. Driver B goes to Station 3, 1.7 km. Each has one battery kept for the travel time plus 10 minutes. The technician who is sent has a charger module in the van.
+
+**What independent testing caught.** Operations said "Station 1 has a fault" when someone had only sent a report and all 8 slots were charging. The state only proved that a case was open. We then checked every fixed sentence on all five screens and changed about 20 that claimed more than the readings show. *Now* a station is called faulty only while its newest reading shows a fault.
+
+**Questions a judge might ask**
+1. *Are the places real?* No. The stations, drivers and distances are made up, and the map says so.
+2. *Why can the technician not close the case?* Because "fixed" is a claim, whoever says it. The readings are the proof.
+3. *What if no technician is free?* The case shows that, and operations can see it. The app does not pretend that someone is coming.
