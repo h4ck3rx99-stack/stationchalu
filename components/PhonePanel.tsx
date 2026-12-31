@@ -56,7 +56,8 @@ function News({ refused, notice, lang }: { refused: Refused | null; notice: Word
   if (refused === null) return null;
   return (
     <p className="flex items-center gap-1.5 rounded-md bg-brick-tint px-2 py-1 font-semibold leading-tight text-brick">
-      <CrossIcon className="size-5 shrink-0" />{reasonWords(refused.reason)[lang]}
+      <CrossIcon className="size-5 shrink-0" />
+      <span><span className="figures">{clockText(refused.at)}</span>: {reasonWords(refused.reason)[lang]}</span>
     </p>
   );
 }
@@ -174,6 +175,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
 
   const job = state.jobCards.find((card) => card.id === view?.jobCardId);
   const onSite = job?.status === "on_site";
+  const called = onSite || job?.status === "en_route" || job?.status === "assigned";
   const check = screen === "check" ? view?.currentCheck : screen === "fix" ? view?.partnerFix : null;
   const isDanger = screen === "hazard_question" || screen === "hazard";
   const canSayFixed = ["check", "fix", "please_wait", "waiting_power", "technician"].includes(screen);
@@ -183,7 +185,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const overlay = readable && latest.id !== readId && !isDanger ? latest : null;
   /** What can be tapped now, by meaning. Any change makes the phone wait a moment (lib/client/taps.ts). */
   const offer = [
-    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.round, view?.checksThisCase, overlay?.id,
+    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.round, view?.checksThisCase, overlay?.id, called,
   ].join(" ");
 
   const dismissed = refused !== null && refused.id === readId ? refused : null;
@@ -234,11 +236,6 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
               {news}
               </div>
             )}
-            {!isDanger && said !== null && said.caseId === caseId && screen !== "home" && screen !== "closed" && (
-              <p className="mb-2.5 ml-8 rounded-lg rounded-br-none bg-steel px-3 py-1.5 leading-snug">
-                <span className="sr-only">{PHONE.youSaid[lang]}: </span>{said.text}
-              </p>
-            )}
             {check && view && (
               <Check check={check} view={view} lang={lang} isFix={screen === "fix"} news={news}
                 onAnswer={(answer) => act(answerCheck(view, check.id, answer))} />
@@ -252,15 +249,22 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
                 {news}
               </Message>
           )}
+            {/* Below the answers, so that it never pushes one out of sight. */}
+            {!isDanger && said !== null && said.caseId === caseId && screen !== "home" && screen !== "closed" && (
+              <p className="mt-3 ml-8 rounded-lg rounded-br-none bg-steel px-3 py-1.5 leading-snug">
+                <span className="sr-only">{PHONE.youSaid[lang]}: </span>{said.text}
+              </p>
+            )}
         </div>
         )}
 
         {!isDanger && (
           <div className="space-y-1.5 border-t-2 border-steel p-2">
             {canSayFixed && (
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid auto-cols-fr grid-flow-col gap-1.5">
                 <Button kind={check ? "plain" : "act"} className="min-h-12 px-2 text-lg" onClick={() => act({ type: "say_fixed", caseId })}><CheckIcon />{PHONE.fixed[lang]}</Button>
-                <Button className="min-h-12 px-1 text-base" onClick={() => act({ type: "request_technician", caseId }, PHONE.technicianAsked)}>{PHONE.callTechnician[lang]}</Button>
+                {/* One who is on the way cannot be called again. */}
+                {!called && <Button className="min-h-12 px-1 text-base" onClick={() => act({ type: "request_technician", caseId }, PHONE.technicianAsked)}>{PHONE.callTechnician[lang]}</Button>}
               </div>
             )}
             <form className="flex gap-1.5" onSubmit={(event) => { event.preventDefault(); void report(text); }}>

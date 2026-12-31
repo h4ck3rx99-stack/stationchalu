@@ -33,7 +33,7 @@ function Evidence({ item }: { item: EvidenceState }) {
   const { Icon, word, look } = EFFECTS[item.effect];
   const outcome = item.confirmation?.outcome;
   return (
-    <li className="flex gap-1.5 text-[15px] leading-tight">
+    <li className="flex snap-start gap-1.5 text-[15px] leading-5">
       <Icon className={`mt-0.5 size-4 shrink-0 ${look}`} />
       <span>
         <span className="sr-only">{word} </span>
@@ -78,9 +78,12 @@ function Why({ cause }: { cause: CauseState }) {
     : cause.unknowns.map((each) => each.charAt(0).toLowerCase() + each.slice(1)).join("; ");
   return (
     <>
-      <div id="cause-why" data-testid="cause-why" role="region" tabIndex={0} aria-label={`What points to: ${CAUSE_NAMES[cause.causeId]}`}
-        className="relative mt-1.5 h-36 overflow-y-auto rounded-md bg-white px-2 py-1.5 lg:h-[5.25rem]">
-        <ul className="space-y-1">{evidence.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
+      <div className="mt-1.5 rounded-md bg-white px-2 py-1">
+        {/* Whole lines only: every line is 1.25rem high, and so are the steps of scrolling. */}
+        <div id="cause-why" data-testid="cause-why" role="region" tabIndex={0} aria-label={`What points to: ${CAUSE_NAMES[cause.causeId]}`}
+          className="relative h-35 snap-y overflow-y-auto lg:h-20">
+          <ul>{evidence.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
+        </div>
       </div>
       <p className="mt-1 flex h-10 gap-1.5 px-2 text-[15px] leading-tight text-ink-soft lg:h-5">
         <QuestionIcon className="mt-0.5 size-4 shrink-0" />
@@ -184,7 +187,7 @@ function Checklist({ view, refused: latest, old }: { view: CaseStateView; refuse
       </div>
       {refused !== null ? (
         <p data-testid="refused-line" data-past="false" className="mb-1 flex items-center gap-1.5 rounded bg-brick px-2 py-1 font-bold leading-tight text-white">
-          <CrossIcon className="size-5 shrink-0" />“Fixed” refused. {reasonWords(refused.reason).en}</p>
+          <CrossIcon className="size-5 shrink-0" />“Fixed” refused at {clockText(refused.at)}. {reasonWords(refused.reason).en}</p>
       ) : view.state === "DIAGNOSING" && failed !== null && (
         <p className="mb-1 flex items-center gap-1.5 rounded bg-brick-tint px-2 py-1 font-semibold leading-tight text-brick">
           <CrossIcon className="size-5 shrink-0" />Last check did not pass. {reasonWords(failed).en}</p>
