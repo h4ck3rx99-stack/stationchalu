@@ -51,6 +51,8 @@ export const PHONE = {
 
   answerWithin: { hi: "जवाब दीजिए", en: "Time to answer" },
   seconds: { hi: "सेकंड", en: "seconds" },
+  reportDanger: { hi: "खतरा बताएँ", en: "Report danger" },
+  back: { hi: "वापस", en: "Back" },
   tapWhatHappened: { hi: "जो हुआ है उसे दबाइए।", en: "Tap anything that happened." },
   seeAllFirst: { hi: "“नहीं” से पहले पूरी सूची देखिए।", en: "See the whole list before “No”." },
   danger: { hi: "खतरा", en: "Danger" },

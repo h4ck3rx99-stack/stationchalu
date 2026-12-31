@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, request as playwrightRequest, test, type Page } from "@playwright/test";
 import type { AppState } from "../../lib/engine";
 import { HI, PHONE, button, expectAccessible, expectNoSidewaysScroll, expectScreen, open, phone, settled } from "./helpers";
 
@@ -178,3 +178,53 @@ test("a danger that is not sent: the first sentence is the largest, 112 is right
   await expect(page.getByText(REST.hi)).toHaveCount(0);
   await expect(page.getByTestId("hazard")).toContainText("हम तकनीशियन का इंतज़ाम कर रहे हैं");
 });
+
+for (const [clock, hours] of [["5 hours behind", -5], ["5 hours ahead", 5]] as const) {
+  test(`a Yes that waited offline until its danger was signed off is written down and raises nothing, with the phone's clock ${clock}`, async ({ page, context }) => {
+    await page.clock.install({ time: Date.now() + hours * 3_600_000 });
+    await open(page, PHONE);
+    await page.getByRole("textbox", { name: HI.report }).fill("बत्ती जल रही है");
+    await settled(page);
+    await button(page, HI.send).click();
+    await expectScreen(page, "hazard_question");
+    await settled(page);
+    await context.setOffline(true);
+    await button(page, HI.yes).click();
+    await expectUnsent(page);
+
+    // Meanwhile somebody else in the same session deals with it.
+    const { cookies } = await context.storageState();
+    const other = await playwrightRequest.newContext({ baseURL: page.url(), extraHTTPHeaders: { cookie: cookies.map((each) => `${each.name}=${each.value}`).join("; ") } });
+    const read = async (): Promise<AppState> => (await (await other.get("/api/state")).json()) as AppState;
+    const { questionId } = (await read()).cases[0].hazard;
+    for (const data of [{ type: "answer_hazard_question", caseId: "case-1", questionId, answer: "yes" }, { type: "technician_arrive", caseId: "case-1" }, { type: "sign_off", caseId: "case-1" }]) {
+      expect((await other.post("/api/command", { data })).ok()).toBe(true);
+    }
+    await context.setOffline(false);
+
+    // The partner sees how things stand, and can say at once if there is another danger.
+    await expect(advice(page)).toHaveCount(0, { timeout: 12_000 });
+    await expect(phone(page)).toHaveAttribute("data-screen", "verifying");
+    const report = button(page, "खतरा बताएँ");
+    await expect(report).toBeInViewport({ ratio: 1 });
+    await expectAccessible(page);
+    await page.waitForTimeout(3_000);
+    let state = await read();
+    expect(state.jobCards).toHaveLength(1);
+    expect(state.cases.map((view) => view.hazard.status)).toEqual(["signed_off"]);
+    expect(state.cases[0].timeline.filter((each) => each.text === "late answer, danger already signed off")).toHaveLength(1);
+
+    await report.click();
+    const list = page.getByTestId("danger-list");
+    await expect(list.getByRole("button", { name: "बिजली का झटका" })).toBeInViewport({ ratio: 1 });
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await settled(page);
+    await list.getByRole("button", { name: "चिंगारी" }).click();
+    await expect(page.getByTestId("hazard")).toBeVisible();
+    state = await read();
+    expect(state.jobCards).toHaveLength(2);
+    expect(state.cases.some((view) => view.hazard.status === "active")).toBe(true);
+    await other.dispose();
+  });
+}

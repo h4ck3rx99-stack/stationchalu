@@ -4,6 +4,7 @@ import { CANNOT_VERIFY } from "../../core/case/rules";
 import { buildJobCard } from "../../core/dispatch/buildJobCard";
 import {
   EMERGENCY_NUMBER,
+  LATE_DANGER_ANSWER,
   HAZARD_ANSWERS,
   HAZARD_ITEMS,
   HAZARD_MESSAGE,
@@ -253,6 +254,8 @@ function describe(event: LogEvent): string {
       return "The partner asked for a technician.";
     case "technician_assigned":
       return `Technician ${event.technicianId} is on the way.`;
+    case "late_danger_answer":
+      return LATE_DANGER_ANSWER.en;
     case "technician_arrived":
       return "The technician arrived.";
     case "power_question_asked":

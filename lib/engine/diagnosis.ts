@@ -384,6 +384,22 @@ export function openDangerQuestion(world: World, view: CaseView): string | null 
   return view.hazardStatus === "asking" ? questionId(world, lastEvent(view, "hazard_question_asked")) : null;
 }
 
+/**
+ * True only if this very question was asked in this case, it ended as a danger,
+ * and a technician signed that danger off afterwards. Found by the id alone: the
+ * order of the log decides, and no clock.
+ */
+export function dangerSignedOff(world: World, view: CaseView, id: string): boolean {
+  const log = view.timeline.flatMap(({ event, accepted }) => (accepted ? [event] : []));
+  const asked = log.findIndex((event) => event.type === "hazard_question_asked" && questionId(world, event.seq) === id);
+  if (asked === -1) return false;
+  // What the question ended with. After a "No", a later sign-off was about something else.
+  const ended = log.findIndex((event, index) => index > asked && event.type === "hazard_status_changed");
+  const outcome = log[ended];
+  if (outcome?.type !== "hazard_status_changed" || outcome.status !== "active") return false;
+  return log.some((event, index) => index > ended && event.type === "technician_sign_off");
+}
+
 /** Names one message that asks whether the power is back. The next message has another id. */
 export function powerQuestionId(world: World, asked: PowerQuestionAskedEvent): string | null {
   return questionId(world, asked.seq);

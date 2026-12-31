@@ -3,6 +3,7 @@ import type { CaseView } from "../../core/case";
 import {
   CHECKS,
   HAZARD_ITEMS,
+  LATE_DANGER_ANSWER,
   classifyReport,
   readPowerAnswer,
   type PowerAnswer,
@@ -18,7 +19,7 @@ import {
 } from "../../core/types";
 import { failuresNow, lookAtGate, report, run } from "./advance";
 import { stillHot } from "./cooling";
-import { compareSwap, fixCheck, focusSlot, openDangerQuestion, openQuestion, pendingCheck, powerQuestionId, ranking, stationPaused, suspectBattery } from "./diagnosis";
+import { compareSwap, dangerSignedOff, fixCheck, focusSlot, openDangerQuestion, openQuestion, pendingCheck, powerQuestionId, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { faultsInPlace } from "./facts";
 import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
 import { slotInText } from "./words";
@@ -178,7 +179,10 @@ function realTimeSinceAsked(world: World, view: CaseView): number {
  * A danger that someone saw, told in answer to a question that is no longer
  * open. It counts all the same: someone else's "no" does not take it back.
  */
-function lateDanger(world: World, seen: CaseView, answer: string): Outcome {
+function lateDanger(world: World, known: CaseView | undefined, answer: string): Outcome {
+  // Without its case, the danger still counts. It gets a case like any other report.
+  const seen = known ?? world.findCase(report(world, [], "partner", null));
+  if (seen === undefined) return noCase;
   const triggers = HAZARD_ITEMS.find((each) => each.id === answer)?.triggers ?? [];
   if (seen.hazardStatus === "active" && triggers.length === 0) return { ...done, caseId: seen.caseId };
   // A closed case cannot take it. The report opens it again, or opens a new one.
@@ -200,14 +204,32 @@ function lateDanger(world: World, seen: CaseView, answer: string): Outcome {
   return result.ok ? { ...done, caseId: id } : fromTransition(result);
 }
 
+/** Once for each question, however often and from however many screens it arrives. */
+function writeDownLateAnswer(world: World, view: CaseView, questionId: string, answer: string): Outcome {
+  if (!world.events.some((event) => event.type === "late_danger_answer" && event.questionId === questionId)) {
+    world.append([
+      { type: "late_danger_answer", simTime: world.now, sessionId: world.sessionId, actor: "partner", caseId: view.caseId, questionId, answer },
+    ]);
+  }
+  return { ok: true, notice: { code: "late_danger_answer", conditionId: null, slot: null, measured: null, unit: null, message: LATE_DANGER_ANSWER.en }, caseId: view.caseId };
+}
+
 function answerHazard(world: World, command: Extract<EngineCommand, { type: "answer_hazard_question" }>): Outcome {
   const view = pickCase(world, command.caseId, (each) => each.hazardStatus === "asking");
-  if (view === undefined) return noCase;
+  // An item of the list can be a new danger. A plain "yes" is about its own question only.
+  const isPlain = command.answer === "yes" || command.answer === "not_sure";
+  if (view === undefined) return command.answer === "no" ? noCase : lateDanger(world, undefined, command.answer);
   if (command.questionId !== null && command.questionId !== openDangerQuestion(world, view)) {
+    if (isPlain && command.caseId !== null && dangerSignedOff(world, view, command.questionId)) {
+      return writeDownLateAnswer(world, view, command.questionId, command.answer);
+    }
     // Only "no" can clear a danger, so only "no" depends on the question it was given to.
     return command.answer === "no" ? questionChanged : lateDanger(world, view, command.answer);
   }
-  if (view.hazardStatus !== "asking") return refuse("not_asked", "No hazard question is open.");
+  if (view.hazardStatus !== "asking") {
+    // Without the id of its question, nobody can say that it is an old one.
+    return isPlain ? lateDanger(world, view, command.answer) : refuse("not_asked", "No hazard question is open.");
+  }
   // Only "no" clears a danger, so only "no" has to wait. Every other answer is the safe direction.
   if (command.answer === "no" && realTimeSinceAsked(world, view) < MIN_READING_MS) {
     return refuse("too_soon", "This answer came before the question could be read. Please read the whole list first.");

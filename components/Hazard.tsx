@@ -27,6 +27,35 @@ interface QuestionProps {
   readonly onAnswer: (answer: string) => void;
 }
 
+/** The stored list. `instant`: counts at once, because a danger tapped by mistake is the safe mistake. */
+function DangerItems({ items, lang, onPick, instant = false }: {
+  items: AppState["hazardTexts"]["items"]; lang: Lang; onPick: (item: AppState["hazardTexts"]["items"][number]) => void; instant?: boolean;
+}) {
+  return items.map((item) => {
+    const Icon = HAZARD_ICONS[item.id] ?? WarningIcon;
+    return (
+      <li key={item.id} id={`hazard-${item.id}`} className={WIDTHS[item.id] ?? "col-span-6"}>
+        <button type="button" {...(instant ? INSTANT : {})} onClick={() => onPick(item)}
+          className="flex h-full min-h-12 w-full items-center gap-2 rounded-md border-2 border-brick bg-white px-2 py-0.5 text-left font-semibold leading-tight hover:bg-brick-tint">
+          <Icon className="size-6 shrink-0 text-brick" />
+          <span className="first-letter:uppercase">{item[lang]}</span>
+        </button>
+      </li>
+    );
+  });
+}
+
+/** Opened by the partner, at any time. Here nothing was asked, so a tap needs the usual moment, and there is a way back. */
+export function DangerList({ texts, lang, onPick, onClose }: { texts: AppState["hazardTexts"]; lang: Lang; onPick: (item: Words) => void; onClose: () => void }) {
+  return (
+    <div data-testid="danger-list" role="region" aria-label={PHONE.reportDanger[lang]} className="absolute inset-0 z-10 flex flex-col gap-2.5 overflow-y-auto border-[6px] border-brick bg-brick-tint p-3">
+      <h3 className="flex items-start gap-2 text-xl font-bold leading-snug"><WarningIcon className="mt-0.5 size-7 shrink-0 text-brick" />{PHONE.tapWhatHappened[lang]}</h3>
+      <ul className="grid grid-cols-12 gap-1.5"><DangerItems items={texts.items} lang={lang} onPick={onPick} /></ul>
+      <Button always className="mt-auto min-h-12 text-lg" onClick={onClose}>{PHONE.back[lang]}</Button>
+    </div>
+  );
+}
+
 /**
  * The stored danger question. "No" clears a danger, so it works only once every
  * item of the list has been fully on the screen.
@@ -63,19 +92,7 @@ export function HazardQuestion({ view, texts, lang, clockOffset, notice, onAnswe
         </div>
         <p id="hazard-hint" className={notReady === null ? "text-ink-soft" : "font-semibold text-brick"}>{(notReady ?? PHONE.tapWhatHappened)[lang]}</p>
         <ul ref={list} className="grid grid-cols-12 gap-1.5">
-          {texts.items.map((item) => {
-            const Icon = HAZARD_ICONS[item.id] ?? WarningIcon;
-            return (
-              <li key={item.id} id={`hazard-${item.id}`} className={WIDTHS[item.id] ?? "col-span-6"}>
-                {/* Counts at once: a danger tapped by mistake is the safe mistake. */}
-                <button type="button" {...INSTANT} onClick={() => onAnswer(item.id)}
-                  className="flex h-full min-h-12 w-full items-center gap-2 rounded-md border-2 border-brick bg-white px-2 py-0.5 text-left font-semibold leading-tight hover:bg-brick-tint">
-                  <Icon className="size-6 shrink-0 text-brick" />
-                  <span className="first-letter:uppercase">{item[lang]}</span>
-                </button>
-              </li>
-            );
-          })}
+          <DangerItems items={texts.items} lang={lang} onPick={(item) => onAnswer(item.id)} instant />
         </ul>
       </div>
       {/*

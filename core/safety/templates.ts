@@ -40,6 +40,12 @@ export const HAZARD_NOT_SENT = {
   },
 } as const satisfies Record<string, BilingualText>;
 
+/** In the timeline of the case, for an answer that came after the danger was dealt with. The English line is approved wording. */
+export const LATE_DANGER_ANSWER: BilingualText = {
+  hi: "देर से आया जवाब, खतरा पहले ही साइन ऑफ़ हो चुका है",
+  en: "late answer, danger already signed off",
+};
+
 /** For any other message, above the question and the list of dangers. Approved word for word. */
 export const MESSAGE_NOT_SENT: BilingualText = {
   hi: "आपका संदेश अभी नहीं पहुँचा है। यह पेज खुला रखें। यह अपने आप दोबारा भेजा जाएगा।",

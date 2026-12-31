@@ -479,7 +479,7 @@ export class StationStore {
     return this.post(command, id);
   }
 
-  /** A tap in the list of dangers, while words of this person have not arrived. */
+  /** A tap in a list of dangers, with or without a connection. */
   readonly raise = (item: Words): void => {
     void this.sendAtOnce({ type: "report", text: `${item.hi} / ${item.en}` });
   };
@@ -524,7 +524,9 @@ export class StationStore {
   private settle(waiting: Waiting, reply: (CommandReply & { readonly danger?: true }) | null): void {
     if (reply?.state !== undefined) {
       const held = dangerIn(reply.state) !== null;
-      if (waiting.about !== "danger" || held || reply.repeated) this.outbox.drop(waiting.id);
+      // The server decides, by the id of the question: the danger that it answers is signed off, and that is written down.
+      const tooLate = reply.reason?.code === "late_danger_answer";
+      if (waiting.about !== "danger" || held || reply.repeated || tooLate) this.outbox.drop(waiting.id);
       else if (reply.ok) this.outbox.put({ ...waiting, lost: true });
       else {
         // The question is gone and nothing holds the danger, as in a new session. So it is reported, in the words
