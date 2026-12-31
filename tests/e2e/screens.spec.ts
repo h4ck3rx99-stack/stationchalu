@@ -135,3 +135,54 @@ test("works with the keyboard alone", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("refusal")).toHaveCount(0);
 });
+
+for (const [name, other] of [["Hindi", null], ["English", "English"]] as const) {
+  test(`at 360 x 640 every answer of the first check is in view, in ${name}`, async ({ page }) => {
+    await open(page, PHONE);
+    if (other !== null) await button(page, other).click();
+    await breakSlot(page);
+    await goTo(page, "Partner");
+    await expectScreen(page, "check");
+    await settled(page);
+    // Also after the partner has written something.
+    await page.getByRole("textbox").fill("battery charge nahi ho rahi");
+    await page.getByRole("textbox").press("Enter");
+    await expect(phone(page).getByRole("status")).toBeVisible();
+    for (const answer of await page.getByTestId("check").getByRole("button").all()) {
+      const hidden = await answer.evaluate((element) => {
+        const view = element.closest("[data-scrolls]")?.getBoundingClientRect();
+        return view === undefined ? null : Math.max(0, element.getBoundingClientRect().bottom - view.bottom);
+      });
+      expect(hidden, await answer.textContent() ?? "").toBe(0);
+    }
+  });
+}
+
+test("the evidence box shows whole lines only", async ({ page }) => {
+  await open(page);
+  await breakSlot(page);
+  const cut = await page.getByTestId("cause-why").evaluate((region) => {
+    const box = region.getBoundingClientRect();
+    return [...region.querySelectorAll("li")].map((each) => each.getBoundingClientRect())
+      .filter((each) => each.top < box.bottom - 1 && each.bottom > box.bottom + 1 && (each.bottom - box.bottom) % 20 > 1).length;
+  });
+  expect(cut).toBe(0);
+});
+
+test("a technician who is on the way cannot be called again", async ({ page }) => {
+  await open(page);
+  await breakSlot(page);
+  await expectScreen(page, "check");
+  await settled(page);
+  const sent: string[] = [];
+  page.on("request", (request) => { if (request.url().endsWith("/api/command")) sent.push(request.postData() ?? ""); });
+  const box = await button(page, HI.callTechnician).boundingBox();
+  if (box === null) throw new Error("no button");
+  for (let i = 0; i < 3; i += 1) {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(700);
+  }
+  await expectScreen(page, "technician");
+  await expect(button(page, HI.callTechnician)).toHaveCount(0);
+  expect(sent.filter((each) => each.includes("request_technician"))).toHaveLength(1);
+});

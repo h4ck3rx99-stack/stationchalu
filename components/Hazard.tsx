@@ -100,11 +100,11 @@ export function HazardQuestion({ view, texts, lang, clockOffset, notice, onAnswe
 }
 
 /** Move away, touch nothing, call 112. Nothing else to do on this screen. */
-export function HazardScreen({ texts, lang, sent }: { texts: AppState["hazardTexts"]; lang: Lang; sent: boolean }) {
+export function HazardScreen({ texts, lang, technician }: { texts: AppState["hazardTexts"]; lang: Lang; technician: Words }) {
   const steps = [
     { Icon: LeaveIcon, text: PHONE.moveAway[lang] },
     { Icon: NoTouchIcon, text: PHONE.touchNothing[lang] },
-    { Icon: WrenchIcon, text: sent ? PHONE.technicianSent[lang] : PHONE.technicianNone[lang] },
+    { Icon: WrenchIcon, text: technician[lang] },
   ];
   return (
     <div role="alert" data-testid="hazard" className="-m-3 flex min-h-[calc(100%+1.5rem)] flex-col gap-3 bg-brick p-4 text-white">

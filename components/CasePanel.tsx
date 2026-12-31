@@ -4,6 +4,7 @@ import type { AppState, CaseStateView, CauseState, ConditionState, EvidenceState
 import type { Refused } from "../lib/client/store";
 import { clockText } from "../lib/client/view";
 import { CASE_TITLES, CAUSE_NAMES, CONDITION_NAMES, CONDITION_NEEDS, CONFIRMATION_LABELS, PART_NAMES, friendly } from "../lib/i18n/names";
+import { driverWords } from "../lib/i18n/drivers";
 import { reasonWords, wordsFor } from "../lib/i18n/reasons";
 import { CheckIcon, CrossIcon, DownIcon, QuestionIcon, RiderIcon, SameIcon, UpIcon, WaitIcon, WarningIcon, WrenchIcon } from "./icons";
 
@@ -33,7 +34,7 @@ function Evidence({ item }: { item: EvidenceState }) {
   const { Icon, word, look } = EFFECTS[item.effect];
   const outcome = item.confirmation?.outcome;
   return (
-    <li className="flex gap-1.5 text-[15px] leading-tight">
+    <li className="flex snap-start gap-1.5 text-[15px] leading-5">
       <Icon className={`mt-0.5 size-4 shrink-0 ${look}`} />
       <span>
         <span className="sr-only">{word} </span>
@@ -78,9 +79,12 @@ function Why({ cause }: { cause: CauseState }) {
     : cause.unknowns.map((each) => each.charAt(0).toLowerCase() + each.slice(1)).join("; ");
   return (
     <>
-      <div id="cause-why" data-testid="cause-why" role="region" tabIndex={0} aria-label={`What points to: ${CAUSE_NAMES[cause.causeId]}`}
-        className="relative mt-1.5 h-36 overflow-y-auto rounded-md bg-white px-2 py-1.5 lg:h-[5.25rem]">
-        <ul className="space-y-1">{evidence.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
+      <div className="mt-1.5 rounded-md bg-white px-2 py-1">
+        {/* Whole lines only: every line is 1.25rem high, and so are the steps of scrolling. */}
+        <div id="cause-why" data-testid="cause-why" role="region" tabIndex={0} aria-label={`What points to: ${CAUSE_NAMES[cause.causeId]}`}
+          className="relative h-35 snap-y overflow-y-auto lg:h-20">
+          <ul>{evidence.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
+        </div>
       </div>
       <p className="mt-1 flex h-10 gap-1.5 px-2 text-[15px] leading-tight text-ink-soft lg:h-5">
         <QuestionIcon className="mt-0.5 size-4 shrink-0" />
@@ -119,11 +123,9 @@ function Response({ state, view }: { state: AppState; view: CaseStateView }) {
   const technician = state.technicians.find((each) => each.id === job?.technicianId);
   const moved = view.state === "CLOSED" ? [] : state.drivers.filter((each) => each.status !== "on_the_way");
   if (job === undefined && !view.noTechnicianFree && moved.length === 0) return null;
-  // Called off because the readings were good before the technician arrived.
-  const spared = job?.status === "cancelled" && view.state === "CLOSED";
   const status = job === undefined ? "" : {
     assigned: "sent", en_route: "on the way", on_site: "at the station", done: "came to the station",
-    cancelled: spared ? "was called, but the station charged again before arrival" : "was called off",
+    cancelled: "was called, but the readings closed the case before arrival",
   }[job.status];
   const part = job?.suggestedPart ?? null;
   return (
@@ -133,13 +135,14 @@ function Response({ state, view }: { state: AppState; view: CaseStateView }) {
           <span><strong>{technician?.name ?? "Technician"}</strong> {status}{part === null || part === "none" || job.status === "cancelled" ? "" : `, with ${PART_NAMES[part]}`}</span></p>
       )}
       {view.noTechnicianFree && <p className="flex items-center gap-1.5 font-bold text-brick"><WarningIcon className="size-4 shrink-0" />No technician is free. Operations must act.</p>}
-      {moved.map(({ driver, status: way, plan }) => (
-        <p key={driver.id} className="flex items-center gap-1.5"><RiderIcon className="size-4 shrink-0" />
-          <span><strong>{driver.displayName}</strong>{" "}
-            {plan?.status === "assigned"
-              ? `${way === "expired" ? "had a battery held at" : "sent to"} ${state.stations.find((each) => each.id === plan.stationId)?.name ?? "another station"}, ${plan.distanceKm.toFixed(1)} km`
-              : "cannot be served. Operations has been told."}</span></p>
-      ))}
+      {moved.map((each) => {
+        const { title } = driverWords(each, (id) => state.stations.find((station) => station.id === id)?.name ?? "another station");
+        const sent = each.status === "rerouted" && each.plan?.status === "assigned" ? each.plan : null;
+        return (
+          <p key={each.driver.id} className="flex items-center gap-1.5"><RiderIcon className="size-4 shrink-0" />
+            <span><strong>{each.driver.displayName}</strong>{sent === null ? ": " : " "}{title.en}{sent === null ? "" : `, ${sent.distanceKm.toFixed(1)} km`}</span></p>
+        );
+      })}
     </section>
   );
 }
@@ -184,7 +187,7 @@ function Checklist({ view, refused: latest, old }: { view: CaseStateView; refuse
       </div>
       {refused !== null ? (
         <p data-testid="refused-line" data-past="false" className="mb-1 flex items-center gap-1.5 rounded bg-brick px-2 py-1 font-bold leading-tight text-white">
-          <CrossIcon className="size-5 shrink-0" />“Fixed” refused. {reasonWords(refused.reason).en}</p>
+          <CrossIcon className="size-5 shrink-0" />“Fixed” refused at {clockText(refused.at)}. {reasonWords(refused.reason).en}</p>
       ) : view.state === "DIAGNOSING" && failed !== null && (
         <p className="mb-1 flex items-center gap-1.5 rounded bg-brick-tint px-2 py-1 font-semibold leading-tight text-brick">
           <CrossIcon className="size-5 shrink-0" />Last check did not pass. {reasonWords(failed).en}</p>
@@ -236,9 +239,9 @@ export function CasePanel({ state, view, before, refused, old }: Props) {
     return (
       <div className="flex min-h-full flex-col gap-3" data-testid="case" data-state="none">
         <h2 className="text-lg font-bold">Case</h2>
-        <p className="text-2xl font-bold leading-tight">No open case. All 8 slots are fine.</p>
+        <p className="text-2xl font-bold leading-tight">No open case.</p>
         <p className="max-w-prose text-lg leading-snug text-ink-soft">
-          When something breaks, the likely causes appear here, with what points to each.
+          When a problem is reported, or the readings show one, the likely causes appear here, with what points to each.
         </p>
         <section aria-labelledby="rule-title" className="mt-2 max-w-md">
           <h3 id="rule-title" className="text-xl font-bold leading-tight">Saying “fixed” never closes a case</h3>
@@ -253,7 +256,7 @@ export function CasePanel({ state, view, before, refused, old }: Props) {
     );
   }
   const slots = view.affectedSlots.length === 0 ? "whole station" : `slot ${view.affectedSlots.join(", ")}`;
-  const title = view.state === "TECHNICIAN" && view.jobCardId !== null ? "A technician is on this case" : CASE_TITLES[view.hazard.status === "asking" ? "HAZARD" : view.state];
+  const title = view.state === "TECHNICIAN" && view.jobCardId !== null ? "A technician is on this case" : view.hazard.status === "asking" ? "Possible danger: all checks are stopped" : CASE_TITLES[view.state];
   const Icon = view.state === "CLOSED" ? CheckIcon : view.state === "HAZARD" || view.hazard.status === "asking" ? WarningIcon : null;
   const look = view.state === "CLOSED" ? "text-leaf" : Icon === WarningIcon ? "text-brick" : "";
   return (

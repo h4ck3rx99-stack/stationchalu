@@ -82,6 +82,6 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
     await expect(page.locator('[data-testid^="condition-"][data-status="pass"]')).toHaveCount(6);
     await expectAccessible(page);
     await goTo(page, "Partner");
-    await expect(phone(page)).toContainText("स्टेशन फिर से चालू है");
+    await expect(phone(page)).toContainText("यह दिक्कत ठीक हो गई है");
   });
 }

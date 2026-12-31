@@ -1,15 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CAUSE_IDS, SLOT_NUMBERS, type CauseId, type SlotNumber } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
-import type { Command, Sent } from "../lib/client/store";
+import { stepsFor } from "../lib/client/ops";
 import { handsTask } from "../lib/client/view";
 import { CAUSE_NAMES, STATION_WIDE } from "../lib/i18n/names";
-import { replyWords } from "../lib/i18n/reasons";
+import { useRefusal, type Send } from "./hooks";
 import { CheckIcon, CrossIcon, HandIcon, QuestionIcon, RiderIcon, WrenchIcon } from "./icons";
 import { SlotCard } from "./SlotCard";
 import { Button } from "./ui";
-
-type Send = (command: Command) => Promise<Sent> | undefined;
 
 interface Props {
   readonly state: AppState;
@@ -17,27 +15,6 @@ interface Props {
   readonly send: Send;
   /** No news for a while: the readings are not live. */
   readonly old: boolean;
-}
-
-/** Long enough to read. A refusal is about one tap, so it must not stay as if it still held. */
-const REFUSAL_SHOWN_MS = 8_000;
-
-/** A command whose refusal is shown beside its button. */
-function useRefusal(send: Send) {
-  const [refusal, setRefusal] = useState<string | null>(null);
-  useEffect(() => {
-    if (refusal === null) return undefined;
-    const timer = setTimeout(() => setRefusal(null), REFUSAL_SHOWN_MS);
-    return () => clearTimeout(timer);
-  }, [refusal]);
-  const run = async (command: Command): Promise<boolean> => {
-    const sent = send(command);
-    if (sent === undefined) return false;
-    const reply = await sent;
-    setRefusal(reply?.ok ? null : replyWords(reply).en);
-    return reply?.ok ?? false;
-  };
-  return { refusal, run };
 }
 
 function Fact({ name, value, state }: { name: string; value: string; state: "good" | "bad" | "unknown" }) {
@@ -94,7 +71,7 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
       <h3 id="hands-title" className="sr-only">At the station</h3>
       {/* The card always has its place: if it came and went, it would push the buttons below. */}
       {task === null && (job === undefined || view === null) && (
-        <p className={`${ONE_JOB} text-ink-soft`}><HandIcon className="size-7 shrink-0" />Nothing to do by hand right now.</p>
+        <p className={`${ONE_JOB} text-ink-soft`}><HandIcon className="size-7 shrink-0" />The phone asks for nothing by hand right now.</p>
       )}
       {task !== null && (
         <div className={ONE_JOB}>
@@ -102,12 +79,12 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
           <div className="min-w-0 flex-1">
             <p className="font-bold leading-tight">{task.title}</p>
             <p role={refusal === null ? undefined : "alert"} className={`${TWO_LINES} ${refusal === null ? "text-ink-soft" : "font-semibold text-brick"}`}>
-              {refusal ?? (done ? "Done. Look at the slot for a few seconds, then answer on the phone."
+              {refusal?.en ?? (done ? (view?.state === "VERIFYING" ? "Done. The readings are checked now." : "Done. Look at the slot for a few seconds, then answer on the phone.")
                 : (task.sees ?? "At a real station, the partner does this by hand."))}
             </p>
           </div>
           {task.command !== null && !done && (
-            <Button kind="act" className="min-h-11 px-4" onClick={async () => { if (await run(task.command ?? { type: "" })) setDoneKey(task.key); }}>Do it</Button>
+            <Button kind="act" className="min-h-11 px-4" onClick={async () => { if ((await run(task.command ?? { type: "" }))?.ok) setDoneKey(task.key); }}>Do it</Button>
           )}
           {done && <span className="flex items-center gap-1 font-bold text-leaf"><CheckIcon />Done</span>}
         </div>
@@ -118,12 +95,12 @@ function HandsCard({ state, view, send }: Omit<Props, "old">) {
           <div className="min-w-0 flex-1 leading-tight">
             <p className="font-bold">{job.status === "en_route" ? "The technician is on the way" : "The technician is here"}</p>
             <p className={`${TWO_LINES} ${task === null && refusal !== null ? "font-semibold text-brick" : "text-ink-soft"}`}>
-              {task === null && refusal !== null ? refusal : view.checklist?.technicianActions[0]?.text.en ??
-                (view.state === "HAZARD"
+              {task === null && refusal !== null ? refusal.en
+                : (view.state === "HAZARD"
                   ? "Repair it below, then sign the danger off."
                   : view.state === "VERIFYING"
-                    ? "The readings are being checked. Nothing to do."
-                    : "Repair it below. The check starts by itself.")}
+                    ? (stepsFor(job, view).length > 0 ? "A step is still open. The job card says which." : "The readings are being checked.")
+                    : "Repair it below, then sign off.")}
             </p>
           </div>
           {job.status === "en_route"
@@ -164,7 +141,7 @@ function Bench({ state, send }: { state: AppState; send: Send }) {
       {/* A refusal takes the place of the note, so that it moves nothing. */}
       <p role={refusal === null ? undefined : "alert"}
         className={`flex min-h-9 items-center text-sm leading-tight lg:min-h-5 ${refusal === null ? "text-[#d9cde4]" : "font-semibold text-marigold"}`}>
-        {refusal ?? "Only in the simulator"}
+        {refusal?.en ?? "Only in the simulator"}
       </p>
       <div className="mt-1.5 grid grid-cols-[1fr_auto_auto] gap-1.5">
         <select aria-label="Fault" className={FIELD} value={causeId} onChange={(event) => setCauseId(event.target.value as CauseId)}>
