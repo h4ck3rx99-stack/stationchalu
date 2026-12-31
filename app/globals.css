@@ -5,6 +5,10 @@
   font-family: "Anek";
   src: url("./fonts/anek-devanagari.woff2") format("woff2");
   font-weight: 100 800;
+  /* The font's own metrics leave more room below than above, so text sat too high in buttons. */
+  ascent-override: 100%;
+  descent-override: 36%;
+  line-gap-override: 0%;
   font-display: swap;
   unicode-range: U+900-97F, U+200C-200D, U+20B9, U+25CC, U+A8E0-A8FF;
 }
@@ -12,6 +16,9 @@
   font-family: "Anek";
   src: url("./fonts/anek-latin.woff2") format("woff2");
   font-weight: 100 800;
+  ascent-override: 100%;
+  descent-override: 36%;
+  line-gap-override: 0%;
   font-stretch: 75% 125%;
   font-display: swap;
   unicode-range: U+0-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2212;

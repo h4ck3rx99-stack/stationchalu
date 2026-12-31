@@ -1,0 +1,191 @@
+import { useState } from "react";
+import { CAUSE_IDS, SLOT_NUMBERS, type CauseId, type SlotNumber } from "../core/types";
+import type { AppState, CaseStateView } from "../lib/engine";
+import type { Command, Sent } from "../lib/client/store";
+import { handsTask } from "../lib/client/view";
+import { CAUSE_NAMES, STATION_WIDE } from "../lib/i18n/names";
+import { replyWords } from "../lib/i18n/reasons";
+import { CheckIcon, CrossIcon, HandIcon, QuestionIcon, RiderIcon, WrenchIcon } from "./icons";
+import { SlotCard } from "./SlotCard";
+import { Button } from "./ui";
+
+type Send = (command: Command) => Promise<Sent>;
+
+interface Props {
+  readonly state: AppState;
+  readonly view: CaseStateView | null;
+  readonly send: Send;
+}
+
+/** A command whose refusal is shown beside its button. */
+function useRefusal(send: Send) {
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const run = async (command: Command): Promise<boolean> => {
+    const reply = await send(command);
+    setRefusal(reply?.ok ? null : replyWords(reply).en);
+    return reply?.ok ?? false;
+  };
+  return { refusal, run };
+}
+
+function Fact({ name, value, state }: { name: string; value: string; state: "good" | "bad" | "unknown" }) {
+  const Icon = { good: CheckIcon, bad: CrossIcon, unknown: QuestionIcon }[state];
+  const look = { good: "text-leaf", bad: "text-brick", unknown: "text-unknown" }[state];
+  return (
+    <p className="flex items-center gap-1 text-sm">
+      {name} <span className={`figures flex items-center gap-1 font-bold ${look}`}><Icon />{value}</span>
+    </p>
+  );
+}
+
+function StationFacts({ state }: { state: AppState }) {
+  const { supplyVoltage, supplyPresent, networkUp } = state.readings;
+  const inRange = supplyVoltage !== null && supplyVoltage >= 207 && supplyVoltage <= 253;
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <h2 className="text-lg font-bold">Station 1</h2>
+      <div className="flex gap-3">
+        <Fact name="Supply" value={supplyVoltage === null ? "No reading" : supplyPresent === false ? "Off" : `${Math.round(supplyVoltage)} V`}
+          state={supplyVoltage === null ? "unknown" : inRange ? "good" : "bad"} />
+        <Fact name="Network" value={networkUp === null ? "No contact" : networkUp ? "On" : "Off"} state={networkUp ? "good" : networkUp === null ? "unknown" : "bad"} />
+      </div>
+    </div>
+  );
+}
+
+/** Who is on the way here, so that it means something when they are sent elsewhere. */
+function Drivers({ state }: { state: AppState }) {
+  const coming = state.drivers.filter((each) => each.status === "on_the_way").map((each) => each.driver.displayName);
+  return (
+    <p className="flex items-center gap-1.5 text-sm">
+      <RiderIcon className="size-5 shrink-0" />
+      {coming.length === 0 ? "No driver is on the way here now." : `${coming.join(" and ")} ${coming.length === 1 ? "is" : "are"} on the way here for a battery.`}
+    </p>
+  );
+}
+
+/** The person at the station: what the phone asks for, done in the simulator. */
+function HandsCard({ state, view, send }: Props & { view: CaseStateView }) {
+  const { refusal, run } = useRefusal(send);
+  const [doneKey, setDoneKey] = useState<string | null>(null);
+  const task = handsTask(state, view);
+  const job = state.jobCards.find((card) => card.id === view.jobCardId && (card.status === "en_route" || card.status === "on_site"));
+  if (task === null && job === undefined) return null;
+  const done = task !== null && doneKey === task.key;
+  return (
+    <section aria-labelledby="hands-title" data-testid="hands" className="rounded-lg bg-white p-2.5">
+      <h3 id="hands-title" className="sr-only">At the station</h3>
+      {task !== null && (
+        <div className="flex items-center gap-2.5">
+          <HandIcon className="size-7 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-bold leading-tight">{task.title}</p>
+            <p className="text-sm leading-tight text-ink-soft">
+              {done ? "Done. Look at the slot for a few seconds, then answer on the phone."
+                : (task.sees ?? "At a real station, the partner does this by hand.")}
+            </p>
+          </div>
+          {task.command !== null && !done && (
+            <Button kind="act" className="min-h-11 px-4" onClick={async () => { if (await run(task.command ?? { type: "" })) setDoneKey(task.key); }}>Do it</Button>
+          )}
+          {done && <span className="flex items-center gap-1 font-bold text-leaf"><CheckIcon />Done</span>}
+        </div>
+      )}
+      {job !== undefined && (
+        <div className={`flex items-center gap-2.5 ${task === null ? "" : "mt-2 border-t-2 border-steel pt-2"}`}>
+          <WrenchIcon className="size-7 shrink-0" />
+          <p className="min-w-0 flex-1 leading-tight">
+            <span className="block font-bold">{job.status === "en_route" ? "The technician is on the way" : "The technician is here"}</span>
+            <span className="text-sm text-ink-soft">
+              {view.checklist?.technicianActions[0]?.text.en ??
+                (view.state === "HAZARD"
+                  ? "Repair it below, then sign the danger off."
+                  : "Repair it below. The check starts by itself.")}
+            </span>
+          </p>
+          {job.status === "en_route"
+            ? <Button className="min-h-11 px-3" onClick={() => run({ type: "technician_arrive", caseId: view.id })}>Arrive</Button>
+            : view.state !== "VERIFYING" && <Button className="min-h-11 px-3" onClick={() => run({ type: "sign_off", caseId: view.id })}>Sign off</Button>}
+        </div>
+      )}
+      {refusal !== null && <p role="alert" className="mt-1.5 text-sm font-semibold text-brick">{refusal}</p>}
+    </section>
+  );
+}
+
+const FIELD = "h-11 min-w-0 rounded-md border-2 border-bench-line bg-ink px-2 font-semibold text-white lg:h-9";
+const SMALL = "h-11 px-3 lg:h-9";
+
+function SlotSelect({ label, value, onChange, disabled = false }: {
+  label: string; value: SlotNumber; onChange: (slot: SlotNumber) => void; disabled?: boolean;
+}) {
+  return (
+    <select aria-label={label} className={`${FIELD} disabled:opacity-50`} value={value} disabled={disabled}
+      onChange={(event) => onChange(Number(event.target.value) as SlotNumber)}>
+      {SLOT_NUMBERS.map((slot) => <option key={slot} value={slot}>Slot {slot}</option>)}
+    </select>
+  );
+}
+
+/** The simulator's own controls. Dark, so that nobody takes them for a part of the station. */
+function Bench({ state, send }: { state: AppState; send: Send }) {
+  const { refusal, run } = useRefusal(send);
+  const [causeId, setCauseId] = useState<CauseId>("C4");
+  const [slot, setSlot] = useState<SlotNumber>(3);
+  const [battery, setBattery] = useState<"partly_charged" | "full">("partly_charged");
+  const [batterySlot, setBatterySlot] = useState<SlotNumber>(3);
+  const wide = STATION_WIDE.includes(causeId);
+  const { faults } = state.simulator;
+  return (
+    <section aria-labelledby="bench-title" data-testid="bench" className="on-dark mt-auto rounded-lg bg-bench p-2.5 text-white">
+      <div className="flex items-baseline justify-between">
+        <h3 id="bench-title" className="font-bold">Break something</h3>
+        <p className="text-sm text-[#d9cde4]">Only in the simulator</p>
+      </div>
+      <div className="mt-1.5 grid grid-cols-[1fr_auto_auto] gap-1.5">
+        <select aria-label="Fault" className={FIELD} value={causeId} onChange={(event) => setCauseId(event.target.value as CauseId)}>
+          {CAUSE_IDS.filter((id) => id !== "C0").map((id) => <option key={id} value={id}>{CAUSE_NAMES[id]}</option>)}
+          <option value="C0">Something not on our list</option>
+        </select>
+        <SlotSelect label="Slot of the fault" value={slot} onChange={setSlot} disabled={wide} />
+        <Button kind={state.cases.length === 0 && faults.length === 0 ? "act" : "bench"} className={SMALL} disabled={state.events.full} onClick={() => run({ type: "inject_fault", causeId, slot: wide ? null : slot })}>Break</Button>
+      </div>
+      {faults.length > 0 && (
+        <ul className="mt-1.5 space-y-1.5">
+          {faults.map((fault) => (
+            <li key={fault.faultId} className="flex items-center justify-between gap-2 rounded-md bg-ink py-1 pl-2.5 pr-1">
+              <span className="leading-tight">{CAUSE_NAMES[fault.causeId]}{fault.slot === null ? "" : `, slot ${fault.slot}`}</span>
+              <Button kind="bench" className="min-h-11 px-3 lg:min-h-8" onClick={() => run({ type: "repair", faultId: fault.faultId })}
+                aria-label={`Repair: ${CAUSE_NAMES[fault.causeId]}`}><WrenchIcon />Repair</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-1.5 grid grid-cols-[1fr_auto_auto_auto] gap-1.5">
+        <select aria-label="Battery to place" className={FIELD} value={battery} onChange={(event) => setBattery(event.target.value as typeof battery)}>
+          <option value="partly_charged">Part-charged</option>
+          <option value="full">Full</option>
+        </select>
+        <SlotSelect label="Slot for the battery" value={batterySlot} onChange={setBatterySlot} />
+        <Button kind="bench" className={SMALL} disabled={state.events.full} onClick={() => run({ type: "place_battery", slot: batterySlot, battery })}>Place</Button>
+        <Button kind="bench" className={SMALL} onClick={() => run({ type: "reset_session" })}>Reset</Button>
+      </div>
+      {refusal !== null && <p role="alert" className="mt-1.5 text-sm font-semibold text-marigold">{refusal}</p>}
+    </section>
+  );
+}
+
+export function StationPanel(props: Props) {
+  const { state, view, send } = props;
+  return (
+    <div className="flex min-h-full flex-col gap-2">
+      <StationFacts state={state} />
+      <ul className="grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-4">
+        {SLOT_NUMBERS.map((slot) => <SlotCard key={slot} reading={state.readings.slots[slot]} there={state.physical.slots[slot]} />)}
+      </ul>
+      <Drivers state={state} />
+      {view !== null && <HandsCard state={state} view={view} send={send} />}
+      <Bench state={state} send={send} />
+    </div>
+  );
+}

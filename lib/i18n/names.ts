@@ -42,12 +42,12 @@ export const CHECK_NAMES: Readonly<Record<CheckId, string>> = {
 };
 
 export const CONDITION_NAMES: Readonly<Record<GateConditionId, string>> = {
-  charging_current_above_threshold: "Current is flowing",
-  soc_rising: "Charge is rising",
-  supply_voltage_in_range: "Supply voltage is right",
-  temperatures_normal: "Temperatures are normal",
+  charging_current_above_threshold: "Charging current",
+  soc_rising: "Charge rising",
+  supply_voltage_in_range: "Supply voltage",
+  temperatures_normal: "Temperature",
   no_active_error_code: "No error code",
-  readings_fresh: "Readings are fresh",
+  readings_fresh: "Fresh readings",
 };
 
 /** What each condition needs, shown while nothing is being measured. */

@@ -17,9 +17,9 @@ const inSlot = ({ slot }: Facts): Words =>
   slot === null ? { hi: "स्टेशन में", en: "The station" } : { hi: `स्लॉट ${slot} में`, en: `Slot ${slot}` };
 const ofSlot = ({ slot }: Facts): Words =>
   slot === null ? { hi: "स्टेशन का", en: "the station" } : { hi: `स्लॉट ${slot} का`, en: `slot ${slot}` };
-/** "0 A", or nothing when it was not measured. */
+/** "0 A", or nothing when it was not measured. The space never breaks: "0" and "A" stay on one line. */
 const value = ({ measured, unit }: Facts): string =>
-  typeof measured === "number" ? `${Math.round(measured * 10) / 10}${unit === "%" ? "" : " "}${unit ?? ""}` : "";
+  typeof measured === "number" ? `${Math.round(measured * 10) / 10}${unit === "%" ? "" : "\u00a0"}${unit ?? ""}` : "";
 const withValue = (text: string, facts: Facts): string => (value(facts) === "" ? text : `${text}: ${value(facts)}`);
 
 const NOT_POSSIBLE: Words = { hi: "यह अभी नहीं हो सकता। थोड़ी देर बाद फिर कोशिश करें।", en: "This is not possible right now. Try again in a moment." };

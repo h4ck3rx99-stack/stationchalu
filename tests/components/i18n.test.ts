@@ -45,7 +45,7 @@ describe("every code has Hindi and English words", () => {
   it("says the measured current when Fixed is refused", () => {
     const reason = { code: "no_current", conditionId: "charging_current_above_threshold", slot: 3, measured: 0, unit: "A", message: "x" } as const;
     expect(replyWords({ reason, error: { code: "still_broken" } })).toEqual({
-      hi: "स्लॉट 3 में करंट नहीं आ रहा है, 0 A।", en: "Slot 3: no current, 0 A.",
+      hi: "स्लॉट 3 में करंट नहीं आ रहा है, 0\u00a0A।", en: "Slot 3: no current, 0\u00a0A.",
     });
   });
 
