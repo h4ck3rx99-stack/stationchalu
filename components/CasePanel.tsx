@@ -222,7 +222,7 @@ function Timeline({ view }: { view: CaseStateView }) {
   return (
     <section aria-labelledby="timeline-title" className="flex min-h-0 flex-1 flex-col">
       <h3 id="timeline-title" className="font-bold">What happened</h3>
-      <ol tabIndex={0} aria-label="What happened, newest first" className="relative min-h-14 flex-1 overflow-y-auto text-[15px] leading-tight max-lg:max-h-80">
+      <ol tabIndex={0} aria-label="What happened, newest first" className="relative min-h-14 flex-1 overflow-y-auto text-[15px] leading-tight max-lg:h-80 max-lg:flex-none">
         {[...view.timeline].reverse().map((item) => (
           <li key={item.seq} className="flex gap-2.5 py-0.5">
             <time className="figures shrink-0 text-ink-soft">{clockText(item.simTime)}</time>
