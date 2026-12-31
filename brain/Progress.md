@@ -12,13 +12,13 @@
 | T6 Database and API, T6b, T6c | Approved and clear, in `night` |
 | T10 Evaluation | Scored once on held-out scenarios; report approved and clear, in `night` |
 | T7 Screens | Approved and clear after 3 review rounds, in `night` |
-| T9 Technician and operations screens | In progress, branch `t9-ops` |
+| T9 Technician and operations screens | Approved and clear after 3 review rounds, in `night` |
 | T8, T11 | Wait for Aayush |
 
 ## To resume
-- Nothing is pushed tonight, because each push asks Aayush for approval. Reviewed work is merged into the local branch `night`.
-- Briefs and reports: `.team/runs/<task>/` on the build PC. Builder panes: builder2, builder3.
-- Diagnosis was scored at git tree `9f6c58b`. It may change now, but later scores need new held-out scenarios.
-- In the morning: push branches, wait for CI, merge the PRs in order: 11, 10, then T3c, T2b, T4b, T10, T6, T7, T9.
+- All of tonight's tasks are done and merged into the local branch `night`. Nothing after PR 12 is on GitHub.
+- Next: push the task branches in this order and merge each PR when its checks pass: `t2-safety` (PR 11), `t4-gate` (PR 10), `t3-swap-readings`, `t2-stored-texts`, `t4-followups`, `t10-eval`, `t6-api`, `t10-report`, `t6-followups`, `t7-screens`, `t9-ops`. Then a docs PR from `night`.
+- Then with Aayush: the open questions, a database for the live site, T8 and T11.
+- Diagnosis was scored at git tree `9f6c58b`. Later changes need new held-out scenarios to be judged.
 
 Back to [[Home]].
