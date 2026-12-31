@@ -220,4 +220,26 @@ The builder then found two dead ends while writing tests that check whether an o
 **Questions a judge might ask**
 1. *Are the places real?* No. The stations, drivers and distances are made up, and the map says so.
 2. *Why can the technician not close the case?* Because "fixed" is a claim, whoever says it. The readings are the proof.
-3. *What if no technician is free?* The case shows that, and operations can see it. One gap is still open: the danger message that is read aloud says "We are sending a technician" even then.
+3. *What if no technician is free?* Operations shows that case at the top as urgent, with how long it has waited. The danger message says "We are arranging a technician", which is true either way.
+
+## T12: Power cuts, and ready for live use
+
+**What it does.** When a station goes silent or loses its supply, the app asks the partner "Is the power back?" before it sends anyone. The live site keeps every session in a database, and says "try again" if that database is gone.
+
+**Why it is built this way.**
+- A power cut often takes the router down too. Silence alone does not prove that a visit is needed.
+- A tripped switch at the station looks the same as an area power cut in the readings. So the app also asks about the neighbours.
+- Two messages in a row without an answer send a technician, so a station is not forgotten.
+- If the database is down, the app never carries on from memory. On a serverless host each server has its own memory, and a visitor's case would vanish without a word.
+- Screens ask for news every 1.5 seconds while something is open and every 10 seconds when calm. They stop when hidden or untouched for 5 minutes, so a forgotten tab does not keep the free database awake.
+
+**Worked example.** The supply goes. After 10 simulated minutes the phone asks "Is the power back?" The partner says No, then says that the neighbours have power. So the problem is at the station, and a technician is sent. If the neighbours are dark too, the app waits and asks again every 10 minutes.
+
+**What independent testing caught.** Both bugs below had passed the builder's 2,459 tests, and one reviewer had approved the code.
+1. A tripped station could wait for ever. The partner truthfully said "No, the power is not back", and the app took that as an area power cut. *Now* it asks about the neighbours.
+2. A power cut could hide a failed repair. If the power went while a repair was being checked, a failure afterwards was not counted, and the partner was offered the same swap again. *Now* the case remembers which repair was interrupted.
+
+**Questions a judge might ask**
+1. *What if the partner closes the app?* Then nothing runs. This demo works only while a screen is open. A real service needs a background job and an SMS or a phone call. It is the first item in the README's known limits.
+2. *Can this send a technician for a real area power cut?* Yes, if the partner does not answer two messages in a row. We prefer one visit too many to a station nobody looks at.
+3. *Where was it wrong live?* Before the database, about half of the requests lost their session when several people used the site at once. In the first check with the database, 0 of 100 did.
