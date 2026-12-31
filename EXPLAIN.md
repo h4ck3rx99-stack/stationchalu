@@ -233,7 +233,7 @@ The builder then found two dead ends while writing tests that check whether an o
 - If the database is down, the app never carries on from memory. On a serverless host each server has its own memory, and a visitor's case would vanish without a word.
 - Screens ask for news every 1.5 seconds while something is open and every 10 seconds when calm. They stop when hidden or untouched for 5 minutes, so a forgotten tab does not keep the free database awake.
 
-**Worked example.** The supply goes. After 10 simulated minutes the phone asks "Is the power back?" The partner says No, then says that the neighbours have power. So the problem is at the station, and a technician is sent. If the neighbours are dark too, the app waits and asks again every 10 minutes.
+**Worked example.** The supply goes. After 10 simulated minutes the phone asks "Is the power back?" The partner says No, then says that the neighbours have power. So the problem is at the station, and a technician is sent. If the neighbours are dark too, the app waits and asks again every 10 minutes. If the partner is not sure twice, operations see "Needs a decision" and a person decides.
 
 **What independent testing caught.** All three bugs below had passed the builders' own tests, and one reviewer had approved the code each time.
 1. A tripped station could wait for ever. The partner truthfully said "No, the power is not back", and the app took that as an area power cut. *Now* it asks about the neighbours.

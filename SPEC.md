@@ -162,7 +162,7 @@ If it fails: say which condition failed, lower the belief in the last cause, and
 `PARTNER_FIX → TECHNICIAN` and `WAITING_POWER → TECHNICIAN` when the partner asks for one or the case needs one; a wait for power needs one only when nobody answers (below). `WAITING_POWER → DIAGNOSING` when the partner says the power is back but the station stays silent or without supply. `PARTNER_FIX → WAITING_POWER` and `VERIFYING → WAITING_POWER` when the power goes meanwhile. `VERIFYING → TECHNICIAN` when the partner asks for one, or when there have been no readings for 10 simulated minutes while something is left to do; this blames no cause, ends the running check, and the next check starts from the beginning. The system may start verification by itself, with its own reason in the log, when fresh readings show no fault on any slot to verify; a case that ever had a hazard needs technician sign-off first. Only the gate closes.
 
 **A wait for power without readings.** A power cut often takes the router down too, so silence alone never sends a technician. After 10 silent simulated minutes the partner is asked: "Is the power back?" / "क्या बिजली वापस आ गई है?" with **Yes**, **No** and **Not sure** (treated like No).
-- **No:** keep waiting, and ask again after another 10 silent minutes.
+- **No** or **Not sure:** the neighbour question follows (below). After it, ask again after another 10 silent minutes.
 - **Yes:** give the station 2 simulated minutes to come back. If it is still silent, continue diagnosis in a new round, with the answer as evidence that the area has power. Answers from before it describe the power cut and no longer count.
 - **No answer:** each message stays open for 60 real seconds at any clock speed. The second follows the first at once; after two in a row a technician is sent. Any answer starts the count again.
 - Any message or tap from the partner shows that they are there: the open question stays, with its whole time, and the count starts again. A plain typed yes or no in Hindi, Hinglish or English is the answer, matched by code; anything unclear is not.
@@ -171,12 +171,12 @@ If it fails: say which condition failed, lower the belief in the last cause, and
 
 **A power cut that starts while something is open.** If the supply is gone and C1 is at least 50% likely, an open check, swap, partner fix or verification ends and the case waits for power. Nothing is blamed. Answers from before the power went do not count while it is gone. A fix that was in place or being checked is remembered: if it fails once the power is back, it counts as failed, as it would without the cut. A failure caused only by the missing power does not count.
 
-**A wait for power with readings.** The readings cannot tell C1 from C2, so a wait must never rest on them alone. "Is the power back?" is asked every 10 simulated minutes for as long as the supply is gone.
+**The neighbours, with readings or without.** Neither readings nor silence can tell C1 from C2, so a wait must never rest on them alone. "Is the power back?" is asked every 10 simulated minutes for as long as the supply is gone.
 - **Yes:** the fault is at the station, so diagnosis goes on (as above).
-- **No** or **Not sure:** the partner may mean the station, so the stored neighbour question follows at once, unless the partner said less than 30 minutes before that the neighbours are dark.
-- **The neighbours have power:** diagnosis goes on with that as evidence, which leads to C2 and a technician.
+- **No** or **Not sure:** the partner may mean the station, so the stored question follows at once: "Do the shops or houses next to you have power?" / "क्या आपके पास वाली दुकानों या घरों में बिजली है?" An answer already given in this case, in a check or a wait, is used again for 30 simulated minutes. A typed answer about power "coming back" is about the partner's own station, so it is no answer here.
+- **The neighbours have power:** the station's own supply has probably tripped (C2). A technician is sent at once. The partner is never asked to touch the breaker.
 - **They have none:** the area is dark. Keep waiting, and ask about the power again after 10 minutes. After 30 minutes this answer is asked for again, because the area may come back while the station does not.
-- **Not sure about the neighbours:** asked once more after 10 minutes. The second time a technician is sent: "The cause of the power loss is not confirmed."
+- **Not sure about the neighbours:** keep waiting, and ask once more after 10 minutes. After the second time the case is flagged to operations, "Needs a decision", below urgent cases and dangers and above the rest. That alone sends nobody: a person decides. The questions go on, and a clear answer ends the flag.
 - **No answer** to two messages in a row, about either question: a technician is sent.
 
 `HAZARD` is reachable from every open state. `HAZARD → VERIFYING` only after technician sign-off, which is refused while a slot is still over a hazard limit and not cooling. `VERIFYING` can return to `DIAGNOSING`. `CLOSED` can only become `REOPENED`, and `REOPENED → DIAGNOSING`.
