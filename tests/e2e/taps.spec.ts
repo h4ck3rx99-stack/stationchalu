@@ -290,3 +290,26 @@ test("a long text without spaces never widens the phone", async ({ page }) => {
   const wide = await phone(page).evaluate((element) => [...element.querySelectorAll("*")].filter((each) => each.scrollWidth > each.clientWidth + 1 && each.clientWidth > 0 && each.tagName !== "INPUT" && !each.classList.contains("sr-only") && getComputedStyle(each).overflowX !== "visible").map((each) => `${each.tagName} ${each.className.toString().slice(0, 80)} ${each.scrollWidth} > ${each.clientWidth}`));
   expect(wide).toEqual([]);
 });
+
+test("two tabs: an answer to a question that has changed is refused, says so, and shows the new one", async ({ context, page }) => {
+  await open(page);
+  await breakSlot(page);
+  await expectScreen(page, "check");
+  const old = await context.newPage();
+  await open(old);
+  await expectScreen(old, "check");
+  const asked = await old.getByTestId("check").textContent();
+  // This tab hears nothing more until it answers, like one that was in the background.
+  await old.route("**/api/state", (route) => route.abort());
+
+  await settled(page);
+  await button(page, HI.doesNotCharge).click();
+  await expect(page.getByTestId("check")).not.toHaveText(asked ?? "");
+
+  await old.bringToFront();
+  await expect(old.getByTestId("check")).toHaveText(asked ?? "");
+  await settled(old);
+  await button(old, HI.charges).click();
+  await expect(phone(old)).toContainText("सवाल बदल गया है। कृपया फिर से देखिए।");
+  await expect(old.getByTestId("check")).not.toHaveText(asked ?? "");
+});

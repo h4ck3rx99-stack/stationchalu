@@ -4,7 +4,7 @@ import { NOT_SURE_ANSWER, type CheckDefinition } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
 import type { Command, Refused, Sent } from "../lib/client/store";
 import { INSTANT } from "../lib/client/taps";
-import { clockText, currentCase, momentKey, phoneScreen } from "../lib/client/view";
+import { answerCheck, answerDanger, clockText, currentCase, momentKey, phoneScreen } from "../lib/client/view";
 import { PHONE, QUICK_REPORTS } from "../lib/i18n/phone";
 import { reasonWords, replyWords, type Lang, type Words } from "../lib/i18n/reasons";
 import { useNow } from "./hooks";
@@ -183,7 +183,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const overlay = readable && latest.id !== readId && !isDanger ? latest : null;
   /** What can be tapped now, by meaning. Any change makes the phone wait a moment (lib/client/taps.ts). */
   const offer = [
-    caseId, screen, check?.id, view?.round, view?.checksThisCase, view?.checkFollowUp, view?.hazard.deadlineServerTime, overlay?.id,
+    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.round, view?.checksThisCase, overlay?.id,
   ].join(" ");
 
   const dismissed = refused !== null && refused.id === readId ? refused : null;
@@ -219,7 +219,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
       <div className="relative flex min-h-0 flex-1 flex-col">
         {screen === "hazard_question" && view !== null ? (
           <HazardQuestion key={`${view.id} ${view.hazard.deadlineServerTime}`} view={view} texts={state.hazardTexts} lang={lang}
-            clockOffset={clockOffset} notice={told?.refused ? notice : null} onAnswer={(answer) => void act({ type: "answer_hazard_question", caseId, answer })} />
+            clockOffset={clockOffset} notice={told?.refused ? notice : null} onAnswer={(answer) => void act(answerDanger(view, answer))} />
         ) : (
           <div data-scrolls="" className="relative min-h-0 flex-1 overflow-y-auto p-3" tabIndex={0} aria-live="polite" role="region" aria-label={PHONE.title[lang]}>
             {screen === "hazard" && <HazardScreen texts={state.hazardTexts} lang={lang} sent={view?.noTechnicianFree !== true} />}
@@ -241,7 +241,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
             )}
             {check && view && (
               <Check check={check} view={view} lang={lang} isFix={screen === "fix"} news={news}
-                onAnswer={(answer) => act({ type: "answer_check", caseId, checkId: check.id, answer })} />
+                onAnswer={(answer) => act(answerCheck(view, check.id, answer))} />
             )}
             {screen === "verifying" && view !== null && <Verifying view={view} lang={lang} news={news} />}
             {message !== null && (

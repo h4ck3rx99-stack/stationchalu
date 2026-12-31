@@ -1,5 +1,5 @@
 /** Which case and which one instruction a screen shows. Pure, so that it can be tested without a browser. */
-import { NO_ERROR_CODE, SOC_FULL_PERCENT, THRESHOLDS, type SlotNumber, type StationReading } from "../../core/types";
+import { NO_ERROR_CODE, SOC_FULL_PERCENT, THRESHOLDS, type CheckId, type SlotNumber, type StationReading } from "../../core/types";
 import type { AppState, CaseStateView, Reason } from "../engine";
 import type { Command } from "./store";
 
@@ -78,6 +78,16 @@ export function stillShows({ code, conditionId, slot }: Reason, readings: Statio
 /** True when diagnosis has seen the current come and go. It looks at every reading, the screen only at some. */
 export function flickers(view: CaseStateView): boolean {
   return view.ranking.some((cause) => cause.evidence.some((item) => item.summary.includes("drops in and out")));
+}
+
+/** The answer to the check or step on the screen. It names that question, in case another one has taken its place. */
+export function answerCheck(view: CaseStateView, checkId: CheckId, answer: string): Command {
+  return { type: "answer_check", caseId: view.id, questionId: view.questionId, checkId, answer };
+}
+
+/** The answer to the danger question on the screen. */
+export function answerDanger(view: CaseStateView, answer: string): Command {
+  return { type: "answer_hazard_question", caseId: view.id, questionId: view.hazard.questionId, answer };
 }
 
 /** Changes when a new danger begins, so that the phone comes to the front once for each. */
