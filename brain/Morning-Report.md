@@ -1,6 +1,6 @@
 # Morning report, 31 Dec 2026
 
-*Finished 8:40 AM. All data in the project is simulated.*
+*Finished 8:55 AM. All data in the project is simulated.*
 
 ## In one minute
 - **Everything you asked for tonight is built, reviewed and checked:** T2, T4, T6, T7, T10 and T9, plus the swap-check follow-up. T8 and T11 are left for you.
@@ -58,7 +58,7 @@ Seven short ones in [[Questions-for-Aayush]]. Nothing is blocked by them.
 3. When a technician is called, tap "ठीक हो गया" while it is still broken. It refuses and shows 0 A.
 4. Press Repair. After about 20 seconds at x10 the case closes by itself.
 5. Report "बैटरी से धुआं आ रहा है" and watch the danger screen.
-6. Report "बत्ती जल रही है" to see the danger question with the full list.
+6. Press Reset, then report "बत्ती जल रही है" to see the danger question with the full list.
 7. Open Technician and Operations from the top menu.
 8. Do steps 1 to 4 again on your own phone.
 
