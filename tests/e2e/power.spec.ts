@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { HI, LAPTOP, PHONE, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, settled } from "./helpers";
+import { HI, LAPTOP, PHONE, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report, settled } from "./helpers";
 
 const post = (page: Page, body: Record<string, unknown>): Promise<number> =>
   page.evaluate((command) => fetch("/api/command", {
@@ -72,4 +72,16 @@ test("a tap meant for the screen before never answers the question about the pow
   await button(page, HI.no).click();
   await expectScreen(page, "waiting_power");
   expect(sent).toHaveLength(1);
+});
+
+test("Fixed is no answer to the question about the power, and a typed yes is", async ({ page }) => {
+  await open(page, PHONE);
+  await askedAboutPower(page);
+  await settled(page);
+  await button(page, HI.fixed).click();
+  await expect(phone(page)).toContainText("पहले बताइए, क्या बिजली वापस आ गई है?");
+  await expectScreen(page, "power_question");
+  for (const answer of [HI.yes, HI.no, HI.notSure]) await expect(button(page, answer)).toBeInViewport({ ratio: 1 });
+  await report(page, "bijli aa gayi");
+  await expect(phone(page)).toContainText("स्टेशन के चालू होने का इंतज़ार है।");
 });
