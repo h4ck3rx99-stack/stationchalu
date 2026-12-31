@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SlotNumber, SlotReading, StationReading } from "../../../core/types";
 import { extractFeatures } from "../../../core/diagnose";
 import { RECENT_WINDOW_MS, supersededChecks } from "../../../core/diagnose/features";
-import { NOW, NO_VALUES, STALE_STATION, station } from "./helpers";
+import { ASKED, DEAD, MOVED, NOW, NO_VALUES, SPARE, STALE_STATION, station, timeline } from "./helpers";
 
 function values(
   reading: StationReading | null,
@@ -136,5 +136,71 @@ describe("extractFeatures", () => {
     const dip = currents([12, 0, 12, 12]);
     const cut = dip.map((r, i) => (i === 1 ? { ...r, supplyPresent: false, supplyVoltage: 0 } : r));
     expect(values(cut[3], [3], cut)).toHaveProperty("current", "normal");
+  });
+});
+
+describe("extractFeatures after a battery swap", () => {
+  type Slots = Parameters<typeof timeline>[0];
+  /** Ranks on the last reading, as the app does. */
+  const seen = (history: StationReading[], affectedSlots: SlotNumber[] = [3], swapsBeganAt: number | undefined = ASKED) => {
+    const reading = history[history.length - 1];
+    const found = extractFeatures({ reading, history, affectedSlots, swapsBeganAt });
+    return { found, ...Object.fromEntries(found.map((f) => [f.id, f.values.join("|")])) } as Record<string, unknown> & { found: typeof found };
+  };
+  const spare = { 3: { battery: SPARE } } satisfies Slots;
+  const suspect = { id: "battery-3", soc: 45, inTest: false };
+
+  it("keeps the slot's symptoms from before, not those of the new battery", () => {
+    const history = timeline({ 3: DEAD }, () => spare);
+    expect(seen(history)).toMatchObject({ current: "none", error: "present", spread: "one", supply: "in_range", link: "ok" });
+    // None reported: the slot that looked affected before the swap still stands for the case.
+    expect(seen(history, [])).toMatchObject({ current: "none", spread: "one" });
+    // Without a swap the live reading counts.
+    expect(values(history[history.length - 1], [3], history)).toMatchObject({ error: "none" });
+  });
+
+  it("does not take the swap itself for a loose connector", () => {
+    const back = timeline({ 3: DEAD }, (t) => (t < 20_000 ? spare : { 3: DEAD }));
+    expect(seen(back)).toMatchObject({ current: "none" });
+  });
+
+  it("does not count the slot that was given the suspect battery as a second fault", () => {
+    const moved = timeline({ 3: DEAD }, () => ({ 1: { ...DEAD, battery: suspect }, ...spare }));
+    expect(seen(moved)).toMatchObject({ spread: "one" });
+    // A slot that fails with its own battery is a new fault and does count.
+    expect(seen(timeline({ 3: DEAD }, () => ({ 5: DEAD, ...spare })))).toMatchObject({ spread: "few" });
+  });
+
+  it("sees supply and network live", () => {
+    const cut = timeline({ 3: DEAD }, () => spare).map((r) =>
+      r.readAt < MOVED ? r : { ...r, supplyPresent: false, supplyVoltage: 0 });
+    expect(seen(cut)).toMatchObject({ supply: "absent" });
+    expect(seen(cut)).not.toHaveProperty("current");
+    const last = { ...STALE_STATION, readAt: NOW };
+    expect(seen([...timeline({ 3: DEAD }, () => spare).slice(0, -1), last])).toMatchObject({ link: "down", current: "none" });
+  });
+
+  it("sees heat live: in the slot, and in the suspect battery wherever it is", () => {
+    const at = (slots: Slots) => seen(timeline({ 3: DEAD }, () => slots));
+    expect(at({ 3: { battery: SPARE, chargerTemp: 90 } })).toMatchObject({ chargerTemp: "overheated" });
+    expect(at({ 3: { battery: SPARE, batteryTemp: 70 } })).toMatchObject({ batteryTemp: "hazard" });
+    const away = at({ 1: { batteryTemp: 70, battery: suspect }, ...spare });
+    expect(away).toMatchObject({ batteryTemp: "hazard" });
+    expect(away.found.find((f) => f.id === "batteryTemp")?.observation).toMatchObject({ slot: 1, value: 70 });
+    // A swap must not hide heat seen before it.
+    expect(seen(timeline({ 3: { ...DEAD, batteryTemp: 70 } }, () => spare))).toMatchObject({ batteryTemp: "hazard" });
+  });
+
+  it("leaves the slot unknown when history does not reach back to before the swap", () => {
+    const late = timeline({ 3: DEAD }, () => spare).filter((r) => r.readAt >= MOVED);
+    expect(seen(late)).toMatchObject({ link: "ok", supply: "in_range" });
+    for (const id of ["current", "error", "spread", "batteryVoltage"]) expect(seen(late)).not.toHaveProperty(id);
+  });
+
+  it("does not take the effects of an earlier power cut for symptoms", () => {
+    const history = timeline({}, () => spare).map((r) =>
+      r.readAt < ASKED - 10_000 || r.readAt > ASKED ? r
+        : { ...r, supplyPresent: false, supplyVoltage: 0, slots: { ...r.slots, 3: { ...r.slots[3], current: 0 } } });
+    expect(seen(history)).toMatchObject({ current: "normal" });
   });
 });

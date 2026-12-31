@@ -9,6 +9,7 @@ import {
   type CheckId,
   type RankedCause,
 } from "../types";
+import type { SwapOutcome } from "./confirm";
 import { supersededChecks } from "./features";
 import { isModelledAnswer, likelihoodBlock } from "./likelihoods";
 
@@ -18,6 +19,8 @@ export interface AskedCheck {
   readonly round: number;
   /** Null while we wait for the answer. */
   readonly answer: CheckAnswerId | null;
+  /** For a battery-swap answer: how it compared with the readings. */
+  readonly outcome?: SwapOutcome;
 }
 
 export interface CheckHistory {
@@ -47,8 +50,28 @@ export function expectedGainBits(ranking: readonly RankedCause[], checkId: Check
   return Math.max(0, before - after);
 }
 
+/** ask_again_not_full: ask again, with a battery that is not full. */
+export type SwapFollowUp = "ask_again" | "ask_again_not_full" | "use_readings";
+
+/**
+ * What to do after a swap answer we could not count, because the readings
+ * contradict it or the battery was full. Each check is asked again once in a
+ * case, whichever the reason, and then left alone. Null means nothing to do.
+ */
+export function swapFollowUp(asked: readonly AskedCheck[], checkId: CheckId): SwapFollowUp | null {
+  const asks = asked.filter((a) => a.checkId === checkId);
+  const wasted = asks.filter((a) => a.outcome === "conflict" || a.outcome === "battery_full");
+  const last = asks.at(-1);
+  if (wasted.length >= 2) return "use_readings";
+  if (wasted.length === 0 || last !== wasted[0]) return null;
+  if (last.outcome === "conflict") return "ask_again";
+  // The battery to move is the suspect itself, so there is no other one to try.
+  return checkId === "move_battery_to_good_slot" ? "use_readings" : "ask_again_not_full";
+}
+
 /**
  * The most informative check per second, or null when nothing useful is left.
+ * A swap check to ask again comes first; `swapFollowUp` says why it is repeated.
  * `allowedChecks` comes from the safety module; this function never adds to it.
  */
 export function nextCheck(
@@ -56,6 +79,12 @@ export function nextCheck(
   allowedChecks: readonly CheckDefinition[],
   history: CheckHistory,
 ): CheckDefinition | null {
+  const again = allowedChecks.find((check) => {
+    const followUp = swapFollowUp(history.asked, check.id);
+    return followUp === "ask_again" || followUp === "ask_again_not_full";
+  });
+  if (again !== undefined) return again;
+
   const askedThisRound = new Set(
     history.asked.filter((a) => a.round === history.currentRound).map((a) => a.checkId),
   );
@@ -72,6 +101,7 @@ export function nextCheck(
   for (const checkId of CHECK_IDS) {
     const check = allowedChecks.find((allowed) => allowed.id === checkId);
     if (check === undefined || askedThisRound.has(checkId) || redundant.has(checkId)) continue;
+    if (swapFollowUp(history.asked, checkId) === "use_readings") continue;
     const gain =
       expectedGainBits(ranking, checkId) * (answeredBefore.has(checkId) ? REPEAT_GAIN_FACTOR : 1);
     if (gain < MIN_USEFUL_GAIN_BITS) continue;

@@ -62,3 +62,51 @@ In those 3 minutes the charge rises 1.5 points, which is 0.5 a minute. That rise
 1. *Is this the best possible plan?* When no batteries are promised yet, it serves as many drivers as can be served: it matched a brute-force search on 500 small random problems. Total travel is improved step by step, so it is good but not guaranteed to be the minimum. It keeps earlier promises while they still hold, so a later driver can sometimes go without even though moving the first one would have helped both.
 2. *Why not send a technician every time?* In an area power cut a technician cannot help, so we wait for power. That applies when a power cut is at least 50% likely. A hazard, or the partner asking, still sends one.
 3. *Are the distances real?* No. They are straight lines times 1.3, at 25 km/h. Both are our assumptions. A map service could replace that one function.
+
+## T3: Working out what is wrong
+
+**What it does.** Looks at the readings and the partner's answers, and ranks the 11 possible causes by how likely they are. Then it picks the next question that would teach us the most for the time it takes.
+
+**Why it is built this way.**
+- It uses Bayes' rule: start with how common each cause is, then adjust with every clue. All the numbers are in one table, and every row says why.
+- "Not sure" changes nothing. Punishing an honest answer would teach people to guess.
+- "Something else" never drops below 2%, so the system can always admit it does not know.
+- Partners make mistakes. The battery-swap and reseat checks assume 1 answer in 10 is wrong, so a single answer counts for less.
+
+**Worked example** (simulated charger failure in slot 3).
+
+| What we know | Charger failed (C4) | Battery fault (C7) | Loose connector (C6) |
+|---|---|---|---|
+| Readings only | 54.8% | 29.9% | 12.8% |
+| The battery charges in another slot | 74.2% | 6.6% | 17.0% |
+| A good battery fails in slot 3 too | **82.4%** | 1.2% | 14.3% |
+
+Above 80% it stops asking and acts, after two questions.
+
+**Questions a judge might ask**
+1. *Where do the probabilities come from?* From our own reasoning, not from real station data. The table is easy to replace once real repair records exist.
+2. *Can a wrong answer fool it?* Sometimes. If the partner wrongly says a good battery failed too, a battery fault can be ranked as a charger fault at about 81%. That costs a wasted visit, but the case still cannot close until the slot really charges.
+3. *Why not a trained AI model?* There is no real data to train on, and a table can be explained line by line. When it is wrong, we can see which row caused it.
+
+## T2: Keeping people safe
+
+**What it does.** Holds the only 8 checks a partner may be asked to do, spots danger in what people write, and blocks unsafe text. It is all plain code. No AI is involved.
+
+**Why it is built this way.**
+- A clear danger, such as smoke, stops everything at once: move away, touch nothing, call 112, send a technician.
+- An unclear message pauses the checks and asks one question, with the full list of dangers on screen. Only "No" continues. "Not sure" or silence counts as danger.
+- Once a hazard is active, only a technician can sign it off. Later readings or a later "No" cannot.
+- Checks are fixed texts. While choosing a model, one told the partner to "stop charging immediately", which is not an approved check. So the AI never writes instructions.
+
+**Worked example.**
+
+| Message | Result |
+|---|---|
+| "slot 3 se dhuan nikal raha hai" (smoke is coming from slot 3) | Clear hazard |
+| "batti jal rahi hai lekin charge nahi ho raha" (the light is on but it is not charging) | Asks the question, because "jal" can also mean burning |
+| "jaldi aao slot band hai" (come quickly, the slot is off) | No hazard, although "jaldi" contains "jal" |
+
+**Questions a judge might ask**
+1. *Does it catch every danger?* No. It matches words. In the last round our evaluator wrote 58 new danger messages, and it caught 57. It missed "something popped and there was a bang". The first round missed 9 of 48, and we fixed those.
+2. *Why treat silence as danger?* A needless technician visit costs money. A missed battery fire can cost a life.
+3. *Who approved these rules?* We did, carefully, but they are assumptions. Battery Smart's safety team must review them before any real use.
