@@ -3,7 +3,7 @@ import { CAUSE_IDS, CHECK_IDS, PART_IDS } from "../../core/types";
 import { CHECKS } from "../../core/safety";
 import { roadDistanceKm, ROAD_DISTANCE_FACTOR } from "../../core/geo";
 import type { Db } from "../../lib/db";
-import { checkLines, downtime, isDanger, jobsToShow, mapFrame, mapKm, openCases } from "../../lib/client/ops";
+import { checkLines, downtime, isDanger, isUrgent, jobsToShow, mapFrame, mapKm, openCases } from "../../lib/client/ops";
 import { ANSWERS, CHECKS_DONE, JOB, OUTCOMES, PARTS, causeWords } from "../../lib/i18n/jobs";
 import { Browser, MINUTE, SECOND, later, startServer, stopServer, theCase } from "../api/helpers";
 
@@ -108,4 +108,39 @@ it("draws what is near to scale with north up, and puts a far station at the edg
     expect(mapKm(home, other)).toBeCloseTo(straightKm, 1);
     if (other.lat > home.lat) expect(c.y).toBeLessThan(a.y);
   }
+});
+
+it("puts a case that nobody comes to above everything, counts its wait, and stops when someone is sent", async () => {
+  const b = new Browser();
+  await b.state();
+  await b.do({ type: "report", text: "smoke", slot: 1 });
+  let state = await b.state();
+  for (const slot of [2, 4, 5, 7]) {
+    later(SECOND);
+    state = await b.do({ type: "report", text: "not charging", slot });
+    const caseId = state.cases.find((view) => view.affectedSlots.includes(slot as 2))?.id;
+    state = await b.do({ type: "request_technician", caseId });
+  }
+  const urgent = openCases(state)[0];
+  expect(state.cases.filter(isUrgent)).toEqual([urgent]);
+  expect(isDanger(urgent)).toBe(false);
+  expect(isDanger(openCases(state)[1])).toBe(true);
+  expect(urgent.noTechnicianSince).not.toBeNull();
+  for (const view of state.cases) if (!view.noTechnicianFree) expect(view.noTechnicianSince).toBeNull();
+
+  // The wait goes on from the same moment.
+  later(2 * MINUTE);
+  const later1 = theCase(await b.state(), urgent.id);
+  expect(later1).toMatchObject({ noTechnicianFree: true, noTechnicianSince: urgent.noTechnicianSince });
+
+  // A danger in the middle of the wait does not start it again, and comes first among the urgent ones.
+  state = await b.do({ type: "report", text: "smoke from the slot", slot: urgent.affectedSlots[0] });
+  expect(theCase(state, urgent.id)).toMatchObject({ state: "HAZARD", noTechnicianSince: urgent.noTechnicianSince });
+
+  // The first technician is free again: somebody is sent, and it is no longer urgent.
+  const smoke = state.cases.find((view) => view.affectedSlots.includes(1))?.id;
+  await b.do({ type: "technician_arrive", caseId: smoke });
+  await b.do({ type: "sign_off", caseId: smoke });
+  state = await b.state();
+  expect(state.cases.filter(isUrgent)).toEqual([]);
 });

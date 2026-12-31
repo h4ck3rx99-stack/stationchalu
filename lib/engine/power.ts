@@ -72,6 +72,7 @@ function talk(world: World, view: CaseView): PowerTalk {
         unanswered = [];
         if (open !== null) open = { ...open, deadlineServerTime: event.deadlineServerTime };
       }
+      if (event.type === "message_shown_again" && open !== null) open = { ...open, deadlineServerTime: event.deadlineServerTime };
       if (event.type === "power_question_closed") {
         closed.push(event);
         const why = open?.asked.why ?? "silent";
@@ -213,6 +214,7 @@ function checkTalk(world: World, view: CaseView, heard: number): CheckTalk | nul
   for (const event of eventsSince(world, view, asked)) {
     if (event.simTime < heard) continue;
     if (event.type === "check_message") found = { message: event.message, deadlineServerTime: event.deadlineServerTime };
+    if (event.type === "message_shown_again" && found !== null) found = { ...found, deadlineServerTime: event.deadlineServerTime };
     if (event.type === "partner_seen" && found !== null) found = { message: 1, deadlineServerTime: event.deadlineServerTime };
   }
   return found;
@@ -278,6 +280,24 @@ export async function partnerSeen(world: World, commandType: string): Promise<vo
     if (!counted && renewed - deadline < SEEN_EVERY_MS) continue;
     world.append([
       { type: "partner_seen", simTime: world.now, sessionId: world.sessionId, actor: "partner", caseId: view.caseId, deadlineServerTime: renewed },
+    ]);
+  }
+}
+
+/**
+ * A screen was paused or hidden and asks again. Nothing runs between requests,
+ * so a message may have run out while nobody could see it, and must not count as
+ * unanswered. It gets its whole time again; the count of messages stays. Call
+ * this before anything that is due.
+ */
+export async function showAgain(world: World): Promise<void> {
+  if (stationPaused(world)) return;
+  const renewed = world.serverNow + POWER_ANSWER_REAL_MS;
+  for (const view of world.openCases) {
+    const deadline = openPowerQuestion(world, view)?.deadlineServerTime ?? (await checkInSilence(world, view))?.talk?.deadlineServerTime;
+    if (deadline === undefined || renewed - deadline < SEEN_EVERY_MS) continue;
+    world.append([
+      { type: "message_shown_again", simTime: world.now, sessionId: world.sessionId, actor: "system", caseId: view.caseId, deadlineServerTime: renewed },
     ]);
   }
 }

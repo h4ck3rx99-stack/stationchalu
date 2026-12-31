@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { StationStore, type Snapshot } from "../lib/client/store";
 import { clockText } from "../lib/client/view";
+import { LINK } from "../lib/i18n/link";
 import { wordsFor } from "../lib/i18n/reasons";
 import { useNow } from "./hooks";
 import { WaitIcon, WarningIcon } from "./icons";
+import { Away, Outage, Paused, Waking, isCovered } from "./LinkState";
 import { Sending } from "./ui";
 
 const SPEEDS = [1, 5, 10, 30, 60] as const;
@@ -46,7 +48,7 @@ function Clock({ snapshot, onSpeed }: { snapshot: Snapshot; onSpeed: (speed: num
   const speeds = [...new Set<number>([...SPEEDS, clock.speed])].sort((a, b) => a - b);
   return (
     <div className="flex items-center gap-2">
-      <p className="figures hidden text-lg font-semibold sm:block"><span className="sr-only">Simulated time </span>{clockText(snapshot.link === "live" ? Math.max(time, clock.simTime) : clock.simTime)}</p>
+      <p className="figures hidden text-lg font-semibold sm:block"><span className="sr-only">Simulated time </span>{clockText(snapshot.link === "live" && !snapshot.paused && !snapshot.waking ? Math.max(time, clock.simTime) : clock.simTime)}</p>
       <label className="flex items-center gap-1.5 text-sm">
         <span className="max-sm:sr-only">Clock speed</span>
         <select value={clock.speed} disabled={clock.speedLocked} onChange={(event) => onSpeed(Number(event.target.value))}
@@ -59,20 +61,21 @@ function Clock({ snapshot, onSpeed }: { snapshot: Snapshot; onSpeed: (speed: num
   );
 }
 
-/** Without news for this long, nothing on the screen may pass for live. */
-const OLD_AFTER_MS = 3_000;
-
+/** Without news for too long, nothing on the screen may pass for live. */
 export function useOld(snapshot: Snapshot): boolean {
   const now = useNow(500);
-  return snapshot.state !== null && now - snapshot.newsAt > OLD_AFTER_MS;
+  return snapshot.state !== null && (snapshot.paused || now - snapshot.newsAt > snapshot.freshForMs);
 }
 
 /** Things to know about the demo itself, one line at a time, the most important first. */
-function Notices({ snapshot, old, onReset }: { snapshot: Snapshot; old: boolean; onReset: () => void }) {
+function Notices({ snapshot, old, onReset, onAwayRead }: { snapshot: Snapshot; old: boolean; onReset: () => void; onAwayRead: () => void }) {
   const { state, link, errorCode } = snapshot;
   const seen = state === null || !old ? null : (
     <span data-testid="old">Old readings, last seen {clockText(state.clock.simTime)}.</span>
   );
+  if (snapshot.paused) return <Paused seen={link === "unreachable" ? null : seen} />;
+  // That has the whole screen.
+  if (isCovered(snapshot)) return null;
   if (link === "offline" || link === "failed") {
     const { hi, en } = wordsFor(link === "offline" ? "offline" : (errorCode ?? "internal"));
     return (
@@ -81,6 +84,8 @@ function Notices({ snapshot, old, onReset }: { snapshot: Snapshot; old: boolean;
       </p>
     );
   }
+  if (snapshot.waking && state !== null) return <Waking seen={seen} />;
+  if (snapshot.away !== null && snapshot.danger === null) return <Away changes={snapshot.away} onClose={onAwayRead} />;
   if (seen !== null) {
     return <p role="status" className="flex items-center justify-center gap-2 bg-unknown px-3 py-1.5 font-semibold text-white"><WaitIcon className="size-5" />{seen}</p>;
   }
@@ -113,15 +118,21 @@ export function Shell({ here, store, snapshot, old, center, below, children }: {
         </header>
         {/* Over the page: connections come and go, and must not push the buttons about. */}
         <div className="pointer-events-none relative z-20 h-0 [&_button]:pointer-events-auto">
-          <Notices snapshot={snapshot} old={old} onReset={() => void store.send({ type: "reset_session" })} />
+          <Notices snapshot={snapshot} old={old} onReset={() => void store.send({ type: "reset_session" })} onAwayRead={store.dismissAway} />
         </div>
-        {below}
-        {state === null ? (
+        {/* The advice for a danger is on the page: this one makes room and covers none of it. */}
+        {snapshot.away !== null && snapshot.danger !== null && !snapshot.paused && !isCovered(snapshot) && <Away compact changes={snapshot.away} onClose={store.dismissAway} />}
+        {snapshot.unsent === null && below}
+        {isCovered(snapshot) && <Outage snapshot={snapshot} onRetry={store.retry} onDanger={store.raise} />}
+        {state === null ? !isCovered(snapshot) && (
           <main className="grid flex-1 place-items-center p-6 text-center">
             <p className="max-w-md text-xl leading-snug">Takes a battery-swapping station from a fault report to a verified fix.
-              <span className="mt-2 block text-base text-ink-soft" role="status">{snapshot.link === "loading" ? "Opening your own demo station" : "Trying again"}</span></p>
+              <span className="mt-2 block text-base text-ink-soft" role="status">{snapshot.waking ? <><span lang="hi">{LINK.waking.hi}</span> {LINK.waking.en}</> : snapshot.link === "loading" ? "Opening your own demo station" : "Trying again"}</span></p>
           </main>
-        ) : children}
+        ) : (
+          // Hidden and not removed, so that what somebody has typed is still there afterwards.
+          <div className={isCovered(snapshot) ? "hidden" : "contents"}>{children}</div>
+        )}
       </div>
     </Sending>
   );

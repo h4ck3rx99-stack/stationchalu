@@ -63,6 +63,20 @@ export interface PartnerSeenEvent {
   readonly deadlineServerTime: number;
 }
 
+/**
+ * A screen that was paused or hidden shows the open message again, so it gets
+ * its whole time. It says nothing about whether the partner is there.
+ */
+export interface MessageShownAgainEvent {
+  readonly type: "message_shown_again";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "system";
+  readonly sessionId: string;
+  readonly caseId: string;
+  readonly deadlineServerTime: number;
+}
+
 /** The partner has until then to answer the open check: the station is silent, so nothing else would go on. */
 export interface CheckMessageEvent {
   readonly type: "check_message";
@@ -92,14 +106,29 @@ export interface PowerQuestionClosedEvent {
   readonly text: string | null;
 }
 
-type EngineEvent = TechnicianArrivedEvent | SwapComparedEvent | PowerQuestionAskedEvent | PowerQuestionClosedEvent | PartnerSeenEvent | CheckMessageEvent;
+/**
+ * "Yes" or "Not sure" to a danger question whose danger had been signed off
+ * before the answer arrived. For the record only: it changes nothing.
+ */
+export interface LateDangerAnswerEvent {
+  readonly type: "late_danger_answer";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "partner";
+  readonly sessionId: string;
+  readonly caseId: string;
+  readonly questionId: string;
+  readonly answer: string;
+}
+
+type EngineEvent = LateDangerAnswerEvent | TechnicianArrivedEvent | SwapComparedEvent | PowerQuestionAskedEvent | PowerQuestionClosedEvent | PartnerSeenEvent | MessageShownAgainEvent | CheckMessageEvent;
 type WithoutSeq<T> = T extends unknown ? Omit<T, "seq"> : never;
 export type LogEvent = StationEvent | EngineEvent;
 /** An event before the log gives it a `seq`. */
 export type NewLogEvent = NewEvent | WithoutSeq<EngineEvent>;
 
 const ENGINE_TYPES: ReadonlySet<string> = new Set<EngineEvent["type"]>([
-  "technician_arrived", "swap_compared", "power_question_asked", "power_question_closed", "partner_seen", "check_message",
+  "late_danger_answer", "technician_arrived", "swap_compared", "power_question_asked", "power_question_closed", "partner_seen", "message_shown_again", "check_message",
 ]);
 
 export function coreEvents(events: readonly LogEvent[]): StationEvent[] {

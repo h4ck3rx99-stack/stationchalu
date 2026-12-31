@@ -36,7 +36,7 @@ Login systems, payments, a native app, a trained ML model, real Battery Smart in
 ## 3. Stack
 
 - TypeScript, Next.js, Tailwind. One repo, one deploy, on a free host.
-- Postgres on a free tier for deployment, PGlite for local dev and tests.
+- Postgres on a free tier for deployment, PGlite for local dev and tests. Functions run in Singapore (`sin1`), next to the database. `DATABASE_URL` is the only database setting that is read.
 - Vitest for unit tests, Playwright for the main flow.
 - LLM behind one interface, `lib/llm/`, chosen by environment variable. T0 checks which free or already-paid option supports text, Hindi and images today, and records the choice. Do not rely on remembered limits.
 - Voice: browser speech recognition where available, with typing and buttons always present.
@@ -44,6 +44,12 @@ Login systems, payments, a native app, a trained ML model, real Battery Smart in
 **Serverless-safe simulator.** There is no background process. Telemetry is a pure function of `(seed, events, time)`, so any request can compute the current readings. Each visitor gets a separate session, so two judges cannot disturb each other.
 
 **Clock.** The server owns simulated time; a client can never supply it. A speed setting changes only the simulated clock and is always visible on screen. Speed changes are events. Nothing runs between requests, so each request first applies whatever is due (gate result, reservation expiry, hazard readings) exactly once, even if two requests arrive together.
+
+**No database, no guessing.** In production a missing or silent database is never replaced by memory. Both API calls answer 503 with the code `data_unreachable`, and every screen says so in Hindi and English instead of showing old readings. If a danger was open or has just been reported, its advice stays on screen: move away, touch nothing, call 112, and the stored line about the technician.
+
+**A danger is never lost on the way.** A report of a danger that did not reach the server stays on the phone, also over a reload, in a hidden tab and after 5 minutes without a touch. It is sent again on every retry until the server holds it; no ordinary state ends the advice. Until then the screen promises no technician. Its largest text is "Move everyone away and call 112 now.", with the number right below it; then it says that the report has not reached us yet. Typed words that got no answer are sent again too, with the list of dangers and 112 on screen meanwhile. A late "Yes" or "Not sure" is matched by the id of the question it answers, never by a clock: if that very danger was signed off meanwhile, the timeline records "late answer, danger already signed off" and nothing else happens; without certainty it is a new danger. "Report danger" opens the list of dangers on every other screen of the phone. Every command carries an id, saved together with its first event, so one that arrived before is never applied twice. The first answer after a silence may take up to 10 seconds, shown as "Waking up...". Retries wait 2 seconds, then twice as long each time, up to 30 (5 during a danger). `ALLOW_MEMORY_STORAGE=1` lets the browser tests use memory and has no effect on the live host.
+
+**Polling.** Screens ask every 1.5 seconds while a fault, a case or a question is open, every 10 seconds otherwise, and not at all while hidden. After 5 minutes without a touch, a key or a scroll they pause until the next one; during a danger, after 30. A question about the power, or a check in silence, that ran out while the screen was paused or hidden does not count as unanswered: on coming back it is shown again with its whole 60 seconds before anybody is sent. The server's clock runs on, and on resuming the screen says what happened to the cases. A command always works. So a forgotten tab lets the free database sleep.
 
 **Replaceable data source.** Core logic reads stations through one `TelemetrySource` interface. The simulator is one implementation, so real or organiser-supplied data can replace it without changing diagnosis, safety or the gate.
 

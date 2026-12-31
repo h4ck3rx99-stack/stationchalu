@@ -4,6 +4,7 @@ import { CANNOT_VERIFY } from "../../core/case/rules";
 import { buildJobCard } from "../../core/dispatch/buildJobCard";
 import {
   EMERGENCY_NUMBER,
+  LATE_DANGER_ANSWER,
   HAZARD_ANSWERS,
   HAZARD_ITEMS,
   HAZARD_MESSAGE,
@@ -153,6 +154,8 @@ export interface CaseStateView {
   readonly jobCardId: string | null;
   /** True while a technician is needed and none is free. Operations must act. */
   readonly noTechnicianFree: boolean;
+  /** Simulated time since when, or null while nobody is missing. */
+  readonly noTechnicianSince: number | null;
   readonly timeline: readonly TimelineState[];
 }
 
@@ -251,12 +254,16 @@ function describe(event: LogEvent): string {
       return "The partner asked for a technician.";
     case "technician_assigned":
       return `Technician ${event.technicianId} is on the way.`;
+    case "late_danger_answer":
+      return LATE_DANGER_ANSWER.en;
     case "technician_arrived":
       return "The technician arrived.";
     case "power_question_asked":
       return `${event.why === "unconfirmed" ? "No supply" : "No readings"}. Asked the partner whether ${event.about === "neighbours" ? "the neighbours have power" : "the power is back"}.`;
     case "partner_seen":
       return "The partner is there. The time to answer starts again.";
+    case "message_shown_again":
+      return "The question is on the screen again. The time to answer starts again.";
     case "check_message":
       return event.message === 1 ? "Waiting for the answer to the check." : "No answer to the check. Asked again.";
     case "power_question_closed":
@@ -341,6 +348,17 @@ function checksDone(view: CaseView): CheckRecord[] {
   );
 }
 
+/** When the case last came to need a technician. A danger in the middle of the wait does not start it again. */
+function neededSince(view: CaseView): number {
+  let since = view.lastEventAt;
+  for (const { from, to, simTime } of stateChanges(view).toReversed()) {
+    if (to !== "TECHNICIAN" && to !== "HAZARD") break;
+    since = simTime;
+    if (from !== "TECHNICIAN" && from !== "HAZARD") break;
+  }
+  return since;
+}
+
 async function powerState(world: World, view: CaseView, paused: boolean): Promise<CaseStateView["power"]> {
   if (view.state !== "WAITING_POWER") return null;
   const open = paused ? null : openPowerQuestion(world, view);
@@ -398,6 +416,7 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
       : failedGate?.type === "gate_result" ? resultReason(failedGate.result) : null,
     jobCardId: jobs(world).findLast((job) => job.caseId === view.caseId)?.jobCardId ?? null,
     noTechnicianFree: needsTechnician,
+    noTechnicianSince: needsTechnician ? neededSince(view) : null,
     timeline: timeline(world, view),
   };
 }

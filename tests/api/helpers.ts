@@ -1,4 +1,5 @@
-import { expect, vi } from "vitest";
+import { readFile } from "node:fs/promises";
+import { expect, inject, vi } from "vitest";
 import type { AppState, CaseStateView } from "../../lib/engine";
 import { setDb } from "../../lib/db";
 import { pgliteClient } from "../../lib/db/pglite";
@@ -17,7 +18,9 @@ export async function startServer(): Promise<Db> {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
   vi.stubEnv("LLM_API_KEY", "");
   vi.stubEnv("LLM_PROVIDER", "");
-  const db = createDb(await pgliteClient(), "memory");
+  // Never a real one, whatever this machine has set.
+  vi.stubEnv("DATABASE_URL", "");
+  const db = createDb(await pgliteClient(undefined, new Blob([await readFile(inject("emptyDatabase"))])), "memory");
   await db.migrate();
   setDb(db);
   return db;
@@ -67,6 +70,10 @@ export class Browser {
       expect(await (await this.getRaw()).json()).toEqual(state);
     }
     return state;
+  }
+  /** The first request of a screen that was paused or hidden, or has just been opened. */
+  async comeBack(): Promise<AppState> {
+    return (await (await this.getRaw({ "x-came-back": "1" })).json()) as AppState;
   }
   async postRaw(body: unknown, headers: Record<string, string> = { "content-type": "application/json" }): Promise<Response> {
     const response = await POST(

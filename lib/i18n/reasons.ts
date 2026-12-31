@@ -2,6 +2,7 @@
  * The wording for every reason and refusal the server can give, by code. The
  * partner screen shows only these, never the server's English message.
  */
+import { LATE_DANGER_ANSWER, MESSAGE_NOT_SENT } from "../../core/safety/templates";
 import type { Reason } from "../engine";
 
 export type Lang = "hi" | "en";
@@ -128,6 +129,9 @@ export const REASONS: Readonly<Record<string, Wording>> = {
   // ---- The server itself ---------------------------------------------------
   busy: { hi: "सर्वर व्यस्त है। थोड़ी देर बाद फिर कोशिश करें।", en: "The server is busy. Try again in a moment." },
   internal: { hi: "सर्वर में गड़बड़ी है। थोड़ी देर बाद फिर कोशिश करें।", en: "The server has a problem. Try again in a moment." },
+  not_sent_yet: MESSAGE_NOT_SENT,
+  late_danger_answer: LATE_DANGER_ANSWER,
+  data_unreachable: { hi: "अभी स्टेशन का डेटा नहीं मिल रहा है। फिर कोशिश करें।", en: "We cannot reach the station data right now. Try again." },
   too_many_sessions: { hi: "अभी बहुत लोग यह डेमो खोल रहे हैं। एक मिनट बाद फिर कोशिश करें।", en: "Many people are opening this demo. Try again in a minute." },
   too_long: { hi: "संदेश बहुत लंबा है। कृपया छोटा लिखें।", en: "The message is too long. Please shorten it." },
   no_session: { hi: "डेमो फिर से शुरू हो रहा है।", en: "The demo is starting again." },

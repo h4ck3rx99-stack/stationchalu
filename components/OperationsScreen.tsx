@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { AppState, CaseStateView } from "../lib/engine";
-import { downtime, isDanger, openCases } from "../lib/client/ops";
+import { downtime, isDanger, isUrgent, openCases } from "../lib/client/ops";
 import { clockText } from "../lib/client/view";
 import { driverWords } from "../lib/i18n/drivers";
 import { CASE_TITLES, CAUSE_NAMES } from "../lib/i18n/names";
@@ -19,13 +19,17 @@ function OpenCase({ state, view }: { state: AppState; view: CaseStateView }) {
   const technician = state.technicians.find((each) => each.id === job?.technicianId);
   const top = view.ranking[0];
   return (
-    <li data-testid={`ops-${view.id}`} data-danger={danger} className={`rounded-lg border-2 px-3 py-2 leading-tight ${danger ? "border-brick bg-brick-tint" : "border-steel-deep bg-white"}`}>
+    <li data-testid={`ops-${view.id}`} data-danger={danger} data-urgent={isUrgent(view)} className={`rounded-lg border-2 px-3 py-2 leading-tight ${danger || isUrgent(view) ? "border-brick bg-brick-tint" : "border-steel-deep bg-white"}`}>
+      {isUrgent(view) && (
+        <p className="-mx-3 -mt-2 mb-2 flex items-center gap-2 bg-brick px-3 py-1.5 font-bold text-white" data-testid="urgent"><WarningIcon className="size-5 shrink-0" />
+          <span className="flex-1">Urgent: no technician assigned</span><span className="figures whitespace-nowrap">waiting {clockText(state.clock.simTime - (view.noTechnicianSince ?? state.clock.simTime))}</span></p>
+      )}
       <div className="flex items-start justify-between gap-3">
         <h3 className={`flex items-center gap-1.5 text-lg font-bold ${danger ? "text-brick" : ""}`}>{danger && <WarningIcon className="size-6 shrink-0" />}{view.hazard.status === "asking" ? "Possible danger: asking the partner" : danger ? "Danger" : view.state === "TECHNICIAN" && job !== undefined ? "A technician is on this case" : CASE_TITLES[view.state]}</h3>
         <p className="whitespace-nowrap text-right text-sm text-ink-soft"><strong className="figures block text-2xl leading-none text-ink" data-testid="downtime">{clockText(downtime(view, state.clock.simTime))}</strong>open so far</p>
       </div>
       <p>Station 1, {slotsText(view)}. {danger ? "All checks are stopped." : top === undefined ? "" : `Most likely: ${CAUSE_NAMES[top.causeId].toLowerCase()}, ${Math.floor(top.probability * 100 + 1e-9)}%.`}</p>
-      {view.noTechnicianFree
+      {isUrgent(view)
         ? <p className="mt-1 flex items-center gap-1.5 font-bold text-brick"><WarningIcon className="size-5 shrink-0" />No technician is free. Please find one.</p>
         : job !== undefined && (
           <p className="mt-1 flex items-center gap-1.5"><WrenchIcon className="size-5 shrink-0" />{technician?.name} {job.status === "on_site" ? "is at the station" : "is on the way"}.

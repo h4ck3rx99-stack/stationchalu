@@ -95,7 +95,8 @@ test("a danger brings the phone to the front, whatever screen is open", async ({
   await page.evaluate(() => fetch("/api/command", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "report", text: "धुआँ निकल रहा है" }),
   }));
-  await expect(page.getByTestId("hazard")).toBeVisible();
+  // With nothing open, a screen asks every 10 seconds only.
+  await expect(page.getByTestId("hazard")).toBeVisible({ timeout: 12_000 });
   await goTo(page, "Case");
   await expect(page.getByTestId("case")).toBeVisible();
   await expect(page.getByTestId("case")).toContainText("Danger: all checks are stopped");

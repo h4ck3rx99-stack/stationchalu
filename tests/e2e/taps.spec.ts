@@ -178,7 +178,9 @@ test("an old refusal is not shown as the current fault", async ({ page }) => {
   await button(page, "Repair: Charger failed").click();
   // Nobody answers anything: the case is still open, but slot 3 charges again.
   await expect(page.getByTestId("slot-3")).toContainText("Charging");
-  await expect(phone(page)).not.toContainText("करंट नहीं आ रहा है");
+  // Half a simulated minute of good readings is 3 seconds here. A screen that asks every 1.5 seconds sees the first
+  // of them up to 1.5 late, and the last one too.
+  await expect(phone(page)).not.toContainText("करंट नहीं आ रहा है", { timeout: 7_000 });
   await expect(page.getByTestId("condition-charging_current_above_threshold")).toHaveAttribute("data-status", "idle");
   await expect(page.getByTestId("refused-line")).toContainText(/Refused at \d:\d\d:\d\d/);
   await expect(page.getByTestId("refused-line")).toHaveAttribute("data-past", "true");
@@ -266,15 +268,23 @@ test("notices go when they no longer apply", async ({ page, context }) => {
   await page.getByRole("textbox", { name: HI.report }).fill("बैटरी चार्ज नहीं हो रही है");
   await settled(page);
   await button(page, HI.send).click();
-  await expect(phone(page).getByRole("status")).toContainText("इंटरनेट नहीं है");
+  await expect(page.getByTestId("outage")).toContainText("इंटरनेट नहीं है");
+  await expect(page.getByTestId("unsent-message")).toContainText("आपका संदेश अभी नहीं पहुँचा है");
   await context.setOffline(false);
+  await expect(page.getByTestId("outage")).toHaveCount(0);
   await expect(phone(page).getByRole("status")).toHaveCount(0);
-  // What was typed is still there to be sent.
-  await expect(page.getByRole("textbox", { name: HI.report })).toHaveValue("बैटरी चार्ज नहीं हो रही है");
+  // What was typed was sent by itself, once, and is not left to be sent again.
+  await expect(phone(page)).not.toHaveAttribute("data-screen", "home");
+  await expect(page.getByRole("textbox", { name: HI.report })).toHaveValue("");
+  const { cases } = (await (await page.request.get("/api/state")).json()) as { cases: { timeline: { type: string }[] }[] };
+  expect(cases.flatMap((each) => each.timeline).filter((each) => each.type === "case_reported")).toHaveLength(1);
 });
 
 test("readings are shown as old after 3 seconds without news", async ({ page }) => {
   await open(page);
+  // With nothing open it asks only every 10 seconds, so there has to be something.
+  await breakSlot(page);
+  await expectScreen(page, "check");
   await expect(page.getByTestId("old")).toHaveCount(0);
   // The network hangs: no answer and no error.
   await page.route("**/api/state", () => undefined);

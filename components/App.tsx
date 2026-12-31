@@ -57,7 +57,7 @@ export function App() {
             </Panel>
             <Panel id="partner" active={active} className="!overflow-hidden">
               <PhonePanel state={state} view={view} refused={about} clockOffset={snapshot.clockOffset}
-                offline={snapshot.link === "offline"} send={store.tap} />
+                offline={snapshot.link === "offline"} send={store.tap} onDanger={store.raise} />
             </Panel>
             <Panel id="case" active={active} className="bg-enamel p-3 lg:rounded-lg">
               <CasePanel key={view?.id} state={state} view={view} before={view === null ? undefined : snapshot.before[view.id]} refused={about} old={old} />

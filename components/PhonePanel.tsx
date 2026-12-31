@@ -9,8 +9,8 @@ import { answerCheck, answerDanger, answerPower, clockText, currentCase, momentK
 import { PHONE, QUICK_REPORTS } from "../lib/i18n/phone";
 import { reasonWords, replyWords, type Lang, type Words } from "../lib/i18n/reasons";
 import { useNow } from "./hooks";
-import { HazardQuestion, HazardScreen, SEND_WIDTH } from "./Hazard";
-import { CheckIcon, CrossIcon, WaitIcon, WrenchIcon } from "./icons";
+import { DangerList, HazardQuestion, HazardScreen, SEND_WIDTH } from "./Hazard";
+import { CheckIcon, CrossIcon, WaitIcon, WarningIcon, WrenchIcon } from "./icons";
 import { Listen } from "./Listen";
 import { Meter, isMeterUnit } from "./Meter";
 import { Button } from "./ui";
@@ -26,6 +26,8 @@ interface Props {
   /** True while the server cannot be reached. */
   readonly offline: boolean;
   readonly send: (command: Command) => Promise<Sent> | undefined;
+  /** Reports a danger in the words of the list. It waits for nobody. */
+  readonly onDanger: (item: Words) => void;
 }
 
 /** What is shown as a question with a picture and big answers: an approved check, or the one about the power. */
@@ -143,13 +145,14 @@ function Verifying({ view, lang, news }: { view: CaseStateView; lang: Lang; news
 
 const isDangerScreen = (screen: PhoneScreen): boolean => screen === "hazard_question" || screen === "hazard";
 
-export function PhonePanel({ state, view, refused: latest, clockOffset, offline, send }: Props) {
+export function PhonePanel({ state, view, refused: latest, clockOffset, offline, send, onDanger }: Props) {
   const [lang, setLang] = useState<Lang>("hi");
   const [text, setText] = useState("");
   /** The partner's last words, and what became of the last tap. */
   const [said, setSaid] = useState<{ text: string; caseId: string | null } | null>(null);
   const [told, setTold] = useState<{ words: Words; moment: string; offline: boolean; refused: boolean } | null>(null);
   const [readId, setReadId] = useState(0);
+  const [picking, setPicking] = useState(false);
   const screen = phoneScreen(view);
   const caseId = view?.id ?? null;
   const now = useNow(500);
@@ -168,12 +171,14 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
       ? (reply.reason?.code === "technician_already_sent" ? replyWords(reply) : done)
       // A contradicted "Fixed" has a screen of its own.
       : reply?.error?.code === "still_broken" ? null : replyWords(reply);
-    if (words !== null) setTold({ words, moment, offline: reply === null, refused: reply?.ok !== true });
+    if (words !== null) setTold({ words, moment, offline: reply === null || reply.queued === true, refused: reply?.ok !== true });
     return reply;
   };
   const report = async (words: string): Promise<void> => {
     if (words.trim() === "") return;
     const reply = await act({ type: "report", text: words }, FALLBACK_ACKNOWLEDGEMENTS[0]);
+    // It is sent again by itself, so it must not be there to be sent once more.
+    if (reply?.queued) setText("");
     if (!reply?.ok) return;
     setText("");
     setSaid({ text: words, caseId: reply.state === undefined ? null : (currentCase(reply.state)?.id ?? null) });
@@ -190,6 +195,8 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const dangerTechnician = onSite ? HAZARD_TECHNICIAN_HERE : HAZARD_TECHNICIAN;
   const dangerMessage = hazardMessage(dangerTechnician);
   const isDanger = isDangerScreen(screen);
+  /** The partner has opened the list of dangers. A danger that is open already has its own screen. */
+  const listOpen = picking && !isDanger;
   const powerQuestion: Question = view?.power?.question?.about === "neighbours" ? CHECKS.check_neighbour_power : POWER_QUESTION;
   const canSayFixed = ["check", "fix", "please_wait", "power_question", "waiting_power", "technician"].includes(screen);
 
@@ -198,7 +205,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const overlay = readable && latest.id !== readId && !isDanger ? latest : null;
   /** What can be tapped now, by meaning. Any change makes the phone wait a moment (lib/client/taps.ts). */
   const offer = [
-    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.power?.question?.questionId, view?.round, view?.checksThisCase, overlay?.id, called,
+    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.power?.question?.questionId, view?.round, view?.checksThisCase, overlay?.id, called, listOpen,
   ].join(" ");
 
   const dismissed = refused !== null && refused.id === readId ? refused : null;
@@ -215,6 +222,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const speech =
     screen === "hazard_question" ? hazardQuestionSpeech(lang)
       : screen === "hazard" ? dangerMessage[lang]
+        : listOpen ? `${PHONE.tapWhatHappened[lang]} ${state.hazardTexts.items.map((item) => item[lang]).join(", ")}`
         : overlay !== null ? `${PHONE[overlay.past ? "wasNotFixed" : "notFixed"][lang]}। ${reasonWords(overlay.reason)[lang]} ${PHONE.notFixedWhy[lang]}`
           : screen === "power_question" && view ? checkSpeech(powerQuestion, view, lang)
           : check && view ? checkSpeech(check, view, lang)
@@ -227,9 +235,13 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
       className="flex h-full flex-col overflow-hidden bg-enamel lg:rounded-[26px] lg:border-[7px] lg:border-ink">
       <div className="flex items-center gap-1.5 border-b-2 border-steel px-2.5 py-1">
         <h2 className="sr-only">{PHONE.title[lang]}</h2>
-        {state.basicMode && <p title={PHONE.basicModeWhy[lang]} className="mr-auto text-sm font-semibold text-ink-soft">{PHONE.basicMode[lang]}</p>}
+        {/* On every screen, always in the same place. It only opens the list, so it needs no guard. */}
+        {isDanger ? <span className="mr-auto" /> : (
+          <Button always {...INSTANT} kind="danger" className="mr-auto h-11 px-2 text-[15px]" onClick={() => setPicking(true)}>
+            <WarningIcon className="size-5 shrink-0" />{PHONE.reportDanger[lang]}</Button>
+        )}
         <Listen key={speech} text={speech} lang={lang} />
-        <Button always {...INSTANT} className="h-11 px-3" lang={lang === "hi" ? "en" : "hi"} onClick={() => setLang(lang === "hi" ? "en" : "hi")}>{PHONE.otherLanguage[lang]}</Button>
+        <Button always {...INSTANT} className={`h-11 px-2 ${isDanger ? "" : "text-[15px]"}`} lang={lang === "hi" ? "en" : "hi"} onClick={() => setLang(lang === "hi" ? "en" : "hi")}>{PHONE.otherLanguage[lang]}</Button>
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -247,6 +259,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
                   <Button key={each.en} className="min-h-14 justify-start px-3 text-left text-lg" onClick={() => report(each[lang])}>{each[lang]}</Button>
                 ))}
                 <p className="text-ink-soft">{PHONE.tapOrWrite[lang]}</p>
+                {state.basicMode && <p title={PHONE.basicModeWhy[lang]} className="text-sm font-semibold text-ink-soft">{PHONE.basicMode[lang]}</p>}
               {news}
               </div>
             )}
@@ -293,7 +306,8 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
             </form>
           </div>
         )}
-        {overlay !== null && <Refusal key={overlay.id} refused={overlay} lang={lang} onClose={() => setReadId(overlay.id)} />}
+        {listOpen && <DangerList texts={state.hazardTexts} lang={lang} onClose={() => setPicking(false)} onPick={(item) => { setPicking(false); onDanger(item); }} />}
+        {overlay !== null && !listOpen && <Refusal key={overlay.id} refused={overlay} lang={lang} onClose={() => setReadId(overlay.id)} />}
       </div>
     </div>
   );

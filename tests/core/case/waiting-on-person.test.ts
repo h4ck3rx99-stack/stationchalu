@@ -97,37 +97,37 @@ describe("the gate is waiting on a person", () => {
 describe("repaired station, full battery in slot 8, lost readings and a slow partner", () => {
   const SEEDS = [0, 1, 2, 3, 4, 5, 6, 7];
 
-  it.each(["C1", "C2", "C3", "C10"] as const)("%s: never failed, and closes once the batteries are swapped", (causeId) => {
-    for (const loss of [0.1, 0.2, 0.3, 0.4]) {
-      for (const seed of SEEDS) {
-        const label = `loss ${loss}, seed ${seed}`;
-        const s = new Session(`seed-${seed}`);
-        s.inject(causeId, null);
-        s.wait(MINUTE).toTechnician(causeId, []);
-        s.repair(causeId, null);
-        s.do({ type: "technician_sign_off", technicianId: "tech-1", note: null, causeId });
-        const kinds = ["blank", "no charge", "gone"] as const;
-        s.loss = (at) => {
-          const share = shareAt(at, seed);
-          return share < loss ? kinds[Math.floor((share / loss) * 3)] : "none";
-        };
+  // One test for each share of lost readings: together they are too much work for one.
+  const runs = (["C1", "C2", "C3", "C10"] as const).flatMap((causeId) => [0.1, 0.2, 0.3, 0.4].map((loss) => ({ causeId, loss })));
+  it.each(runs)("$causeId, $loss lost: never failed, and closes once the batteries are swapped", ({ causeId, loss }) => {
+    for (const seed of SEEDS) {
+      const label = `loss ${loss}, seed ${seed}`;
+      const s = new Session(`seed-${seed}`);
+      s.inject(causeId, null);
+      s.wait(MINUTE).toTechnician(causeId, []);
+      s.repair(causeId, null);
+      s.do({ type: "technician_sign_off", technicianId: "tech-1", note: null, causeId });
+      const kinds = ["blank", "no charge", "gone"] as const;
+      s.loss = (at) => {
+        const share = shareAt(at, seed);
+        return share < loss ? kinds[Math.floor((share / loss) * 3)] : "none";
+      };
 
-        // The partner takes 4 to 25 minutes to do anything.
-        const slow = s.now + (4 + Math.floor(shareAt(seed, 99) * 22)) * MINUTE;
-        while (s.now < slow) {
-          expect(gate(s.wait(15 * SECOND)).outcome, label).not.toBe("failed");
-          expect(s.view(), label).toMatchObject({ state: "VERIFYING", failedFixes: [] });
-        }
-
-        s.loss = () => "none";
-        for (let i = 0; i < 60 && s.view().state === "VERIFYING"; i += 1) {
-          for (const { slot, action } of gate(s.wait(5 * SECOND)).actions) {
-            expect(action, label).toBe("replace_full_battery");
-            if (slot !== null) s.place(slot, `fresh-${slot}`, 30);
-          }
-        }
-        expect(s.view(), label).toMatchObject({ state: "CLOSED", failedFixes: [], rejected: [] });
+      // The partner takes 4 to 25 minutes to do anything.
+      const slow = s.now + (4 + Math.floor(shareAt(seed, 99) * 22)) * MINUTE;
+      while (s.now < slow) {
+        expect(gate(s.wait(15 * SECOND)).outcome, label).not.toBe("failed");
+        expect(s.view(), label).toMatchObject({ state: "VERIFYING", failedFixes: [] });
       }
+
+      s.loss = () => "none";
+      for (let i = 0; i < 60 && s.view().state === "VERIFYING"; i += 1) {
+        for (const { slot, action } of gate(s.wait(5 * SECOND)).actions) {
+          expect(action, label).toBe("replace_full_battery");
+          if (slot !== null) s.place(slot, `fresh-${slot}`, 30);
+        }
+      }
+      expect(s.view(), label).toMatchObject({ state: "CLOSED", failedFixes: [], rejected: [] });
     }
   });
 });
