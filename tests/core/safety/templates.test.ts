@@ -149,3 +149,13 @@ describe("stored templates", () => {
     expect(text.hi).toMatch(/हाथ न लगाएं.*टेक्नीशियन का इंतज़ार/su);
   });
 });
+
+it("the texts for what has not been sent are the approved ones, word for word", () => {
+  const { first, rest } = templates.HAZARD_NOT_SENT;
+  expect(`${first.en} ${rest.en}`).toBe("Move everyone away and call 112 now. Your report has not reached us yet. Keep this page open. We are still trying to send it.");
+  expect(`${first.hi} ${rest.hi}`).toBe("सबको दूर ले जाएँ और अभी 112 पर कॉल करें। आपकी सूचना अभी हम तक नहीं पहुँची है। यह पेज खुला रखें। हम इसे भेजने की कोशिश कर रहे हैं।");
+  expect(templates.MESSAGE_NOT_SENT).toEqual({
+    en: "Your message has not been sent yet. Keep this page open. It will be sent again automatically.",
+    hi: "आपका संदेश अभी नहीं पहुँचा है। यह पेज खुला रखें। यह अपने आप दोबारा भेजा जाएगा।",
+  });
+});

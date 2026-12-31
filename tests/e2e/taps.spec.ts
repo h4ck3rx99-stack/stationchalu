@@ -269,7 +269,7 @@ test("notices go when they no longer apply", async ({ page, context }) => {
   await settled(page);
   await button(page, HI.send).click();
   await expect(page.getByTestId("outage")).toContainText("इंटरनेट नहीं है");
-  await expect(page.getByTestId("unsent-message")).toContainText("आपका संदेश अभी नहीं पहुंचा है");
+  await expect(page.getByTestId("unsent-message")).toContainText("आपका संदेश अभी नहीं पहुँचा है");
   await context.setOffline(false);
   await expect(page.getByTestId("outage")).toHaveCount(0);
   await expect(phone(page).getByRole("status")).toHaveCount(0);

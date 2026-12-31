@@ -6,8 +6,9 @@ import type { DangerHelp, Snapshot } from "../lib/client/store";
 import { INSTANT, guardTaps } from "../lib/client/taps";
 import { LINK } from "../lib/i18n/link";
 import { PHONE } from "../lib/i18n/phone";
-import { wordsFor, type Words } from "../lib/i18n/reasons";
+import { wordsFor, type Lang, type Words } from "../lib/i18n/reasons";
 import { CallIcon, HAZARD_ICONS, LeaveIcon, NoTouchIcon, WaitIcon, WarningIcon, WrenchIcon } from "./icons";
+import { Listen } from "./Listen";
 
 const Both = ({ words, gap = "block" }: { words: Words; gap?: "block" | "inline" }) => (
   <><span lang="hi" className={gap}>{words.hi}</span>{" "}<span lang="en" className={gap}>{words.en}</span></>
@@ -21,9 +22,27 @@ function Call112({ className }: { className: string }) {
 }
 
 /** Only stored lines, and only what is known about the technician. */
-const HELP_LINES = { arranging: HAZARD_TECHNICIAN, here: HAZARD_TECHNICIAN_HERE, unsaved: HAZARD_NOT_SENT, asking: null } as const;
+const HELP_LINES = { arranging: HAZARD_TECHNICIAN, here: HAZARD_TECHNICIAN_HERE, asking: null } as const;
 
-function DangerAdvice({ help }: { help: DangerHelp }) {
+/** Nobody has been told, so the partner has to call: that comes first, for the eye and for the voice. */
+function UnsentDanger() {
+  const { first, rest } = HAZARD_NOT_SENT;
+  const speech = (lang: Lang): string => `${first[lang]} ${rest[lang]} ${PHONE.touchNothing[lang]}${lang === "hi" ? "।" : "."}`;
+  return (
+    <section role="alert" data-testid="outage-danger" className="bg-brick p-3 text-white">
+      <div className="mx-auto max-w-2xl space-y-2.5">
+        <h2 className="space-y-1 text-[27px] font-extrabold leading-[1.15]"><Both words={first} /></h2>
+        <Call112 className="bg-white text-brick focus-visible:outline-white" />
+        <p className="flex items-center gap-3 text-lg font-bold leading-tight"><NoTouchIcon className="size-8 shrink-0" /><span><Both words={PHONE.touchNothing} /></span></p>
+        <p className="flex items-center gap-3 text-lg font-bold leading-tight"><LeaveIcon className="size-8 shrink-0" /><span><Both words={PHONE.moveAway} /></span></p>
+        <p className="space-y-1 text-base font-semibold leading-tight"><Both words={rest} /></p>
+        <div className="flex gap-2"><Listen text={speech("hi")} lang="hi" /><Listen text={speech("en")} lang="en" /></div>
+      </div>
+    </section>
+  );
+}
+
+function DangerAdvice({ help }: { help: Exclude<DangerHelp, "unsaved"> }) {
   const line = HELP_LINES[help];
   return (
     <section role="alert" data-testid="outage-danger" className="bg-brick p-4 text-white">
@@ -31,7 +50,7 @@ function DangerAdvice({ help }: { help: DangerHelp }) {
         <h2 className="flex items-center gap-2 text-2xl font-extrabold leading-tight"><WarningIcon className="size-9 shrink-0" /><span><Both words={LINK.danger} /></span></h2>
         <p className="flex items-center gap-3 text-xl font-bold leading-tight"><LeaveIcon className="size-9 shrink-0" /><span><Both words={PHONE.moveAway} /></span></p>
         <p className="flex items-center gap-3 text-xl font-bold leading-tight"><NoTouchIcon className="size-9 shrink-0" /><span><Both words={PHONE.touchNothing} /></span></p>
-        {line !== null && <p className="flex items-center gap-3 text-lg font-bold leading-tight">{help === "unsaved" ? <WaitIcon className="size-9 shrink-0" /> : <WrenchIcon className="size-9 shrink-0" />}<span><Both words={line} /></span></p>}
+        {line !== null && <p className="flex items-center gap-3 text-lg font-bold leading-tight"><WrenchIcon className="size-9 shrink-0" /><span><Both words={line} /></span></p>}
         <Call112 className="bg-white text-brick focus-visible:outline-white" />
       </div>
     </section>
@@ -74,7 +93,7 @@ export function Outage({ snapshot, onRetry, onDanger }: { snapshot: Snapshot; on
   const why = link === "offline" ? "offline" : link === "unreachable" ? "data_unreachable" : null;
   return (
     <main data-testid="outage" className="min-h-0 flex-1 overflow-y-auto">
-      {help !== null && <DangerAdvice help={help} />}
+      {help === "unsaved" ? <UnsentDanger /> : help !== null && <DangerAdvice help={help} />}
       {help === null && unsent === "message" && <UnsentMessage onDanger={onDanger} />}
       {(why !== null || waking) && (
         <section role="alert" className="bg-white p-5">
