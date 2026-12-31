@@ -104,7 +104,11 @@ Then: stop all checks at once, tell the partner to move people away and not touc
 
 Hazard words are matched by code, in Hindi, Hinglish and English, before any LLM call.
 - **Clear report:** go straight to the hazard path.
-- **Ambiguous or negated** ("batti jal rahi hai", "no burning smell"): pause all checks and show one stored question: "Is there smoke, a burning smell, sparks or swelling right now?" **Yes**, **Not sure**, or no reply within a short timeout means hazard. **No** means continue.
+- **Ambiguous or negated** ("batti jal rahi hai", "no burning smell"): pause all checks and show one stored question: "Has any of this happened, now or since the problem started?" / "क्या अभी, या समस्या शुरू होने के बाद से, इनमें से कुछ हुआ है?"
+  - The list under it, each with an icon: fire or smoke / आग या धुआँ; burning smell / जलने की गंध; sparks / चिंगारी; Swollen battery, or very hot battery or charger / फूली हुई बैटरी, या बहुत गर्म बैटरी या चार्जर; leaking battery / बैटरी से लीक; water on or near the equipment / उपकरण पर या उसके पास पानी; electric shock / बिजली का झटका.
+  - Buttons, in this order: **Yes**, **Not sure**, **No**. Tapping an item is a "Yes" for that item. **Yes**, **Not sure**, or no reply within a short timeout means hazard. **No** means continue. A hazard at any time since the problem started is a "Yes".
+  - The whole list must be visible before **No** can be tapped, also at 360 px wide. Voice reads the question, the whole list, then the three choices.
+  - A partner's report of a hot charger, however mild, is a clear hazard and skips this question. Readings alone showing a warm charger below its critical limit are not a hazard: that is the C5 path.
 - A hazard reading from the sensors always wins, whatever the partner answers.
 - Once active, a hazard stays on until technician sign-off. Later readings, stale readings or a "No" cannot clear it.
 
