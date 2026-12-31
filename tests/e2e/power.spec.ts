@@ -8,6 +8,8 @@ const post = (page: Page, body: Record<string, unknown>): Promise<number> =>
 
 /** A confirmed power cut with the router down, at the highest speed: 10 silent minutes take 10 seconds. */
 async function askedAboutPower(page: Page): Promise<void> {
+  // Up to 10 seconds until a calm screen asks again, 10 for the silence, and then the test itself.
+  test.setTimeout(60_000);
   await post(page, { type: "inject_fault", causeId: "C1" });
   for (let i = 0; i < 4; i += 1) {
     const check = await page.evaluate(() => fetch("/api/state").then((response) => response.json())
