@@ -6,17 +6,17 @@ const post = (page: Page, body: Record<string, unknown>): Promise<number> =>
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
   }).then((response) => response.status), body);
 
-/** A confirmed power cut with the router down, at the highest speed: 10 silent minutes take 10 seconds. */
-async function askedAboutPower(page: Page): Promise<void> {
+/** A wait for power with the router down, at the highest speed: 10 silent minutes take 10 seconds. */
+async function askedAboutPower(page: Page, fault = "Power cut in the area", neighbours = "no"): Promise<void> {
   // On the page itself, so that it knows at once: a calm screen asks every 10 seconds only.
-  await breakSlot(page, "Power cut in the area", null);
+  await breakSlot(page, fault, null);
   await goTo(page, "Partner");
   await expectScreen(page, "check");
   for (let i = 0; i < 4; i += 1) {
     const check = await page.evaluate(() => fetch("/api/state").then((response) => response.json())
       .then((state) => state.cases[0]?.currentCheck?.id ?? null)) as string | null;
     if (check === null) break;
-    await post(page, { type: "answer_check", checkId: check, answer: check === "check_neighbour_power" ? "no" : "not_sure" });
+    await post(page, { type: "answer_check", checkId: check, answer: check === "check_neighbour_power" ? neighbours : "not_sure" });
   }
   await expectScreen(page, "waiting_power");
   await post(page, { type: "set_speed", speed: 60 });
@@ -116,21 +116,12 @@ test("a trip looks like a power cut: after No the neighbours are asked about, wi
 
 test("a silent station, and twice not sure about the neighbours: operations have to decide, and nobody is sent", async ({ page }) => {
   await open(page, PHONE);
-  await report(page, "slot 3 charge nahi ho raha");
-  await expectScreen(page, "check");
-  await post(page, { type: "inject_fault", causeId: "C2" });
-  await expectScreen(page, "waiting_power");
-  await post(page, { type: "inject_fault", causeId: "C10" });
-  await post(page, { type: "set_speed", speed: 60 });
-  await expectScreen(page, "power_question", 20_000);
+  // The first time is in the check, before the station falls silent.
+  await askedAboutPower(page, "Station supply tripped", "not_sure");
+  await expect(page.getByTestId("check")).toContainText("क्या आपके पास वाली दुकानों या घरों में बिजली है?");
   await settled(page);
-  await button(page, HI.no).click();
-  for (const wait of [5_000, 20_000]) {
-    await expect(page.getByTestId("check")).toContainText("क्या आपके पास वाली दुकानों या घरों में बिजली है?", { timeout: wait });
-    await settled(page);
-    await button(page, HI.notSure).click();
-    await expectScreen(page, "waiting_power");
-  }
+  await button(page, HI.notSure).click();
+  await expectScreen(page, "waiting_power");
   await post(page, { type: "set_speed", speed: 1 });
   for (const size of [LAPTOP, PHONE]) {
     await page.setViewportSize(size);
