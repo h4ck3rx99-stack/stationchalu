@@ -174,7 +174,7 @@ export function PhonePanel({ state, view, refused, clockOffset, send }: Props) {
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto p-3" tabIndex={0} aria-live="polite" role="region" aria-label={PHONE.title[lang]}>
+        <div className="relative min-h-0 flex-1 overflow-y-auto p-3" tabIndex={0} aria-live="polite" role="region" aria-label={PHONE.title[lang]}>
           {screen === "hazard_question" && view !== null && (
             <HazardQuestion key={`${view.id} ${view.hazard.deadlineServerTime}`} view={view} texts={state.hazardTexts} lang={lang}
               clockOffset={clockOffset} onAnswer={(answer) => act({ type: "answer_hazard_question", caseId, answer })} />

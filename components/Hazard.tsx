@@ -64,7 +64,7 @@ export function HazardQuestion({ view, texts, lang, clockOffset, onAnswer }: Que
           return (
             <li key={item.id} id={`hazard-${item.id}`} className={WIDE.has(item.id) ? "col-span-2" : ""}>
               <button type="button" onClick={() => onAnswer(item.id)}
-                className="flex min-h-13 w-full items-center gap-2 rounded-md border-2 border-brick bg-white px-2 py-1 text-left font-semibold leading-tight hover:bg-brick-tint">
+                className="flex min-h-12 w-full items-center gap-2 rounded-md border-2 border-brick bg-white px-2 py-1 text-left font-semibold leading-tight hover:bg-brick-tint">
                 <Icon className="size-7 shrink-0 text-brick" />
                 <span className="first-letter:uppercase">{item[lang]}</span>
               </button>

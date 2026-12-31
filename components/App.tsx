@@ -65,7 +65,7 @@ function Notices({ snapshot, onReset }: { snapshot: Snapshot; onReset: () => voi
 function Panel({ id, active, className, children }: { id: Tab; active: Tab; className: string; children: ReactNode }) {
   return (
     <section id={`panel-${id}`} aria-label={TABS.find((tab) => tab.id === id)?.en}
-      className={`min-h-0 min-w-0 overflow-y-auto ${active === id ? "" : "max-lg:hidden"} ${className}`}>
+      className={`relative min-h-0 min-w-0 overflow-y-auto ${active === id ? "" : "max-lg:hidden"} ${className}`}>
       {children}
     </section>
   );
@@ -95,6 +95,8 @@ export function App() {
       </header>
       <Notices snapshot={snapshot} onReset={() => void store.send({ type: "reset_session" })} />
 
+      {first && <p data-testid="guide-small" className="bg-bench px-3 py-1 text-center font-semibold text-white lg:hidden">1. Break something, on the Station screen.</p>}
+
       {state === null ? (
         <main className="grid flex-1 place-items-center p-6 text-center">
           <p className="max-w-md text-xl leading-snug">Takes a battery-swapping station from a fault report to a verified fix.
@@ -103,7 +105,6 @@ export function App() {
       ) : (
         <main className="grid min-h-0 flex-1 lg:grid-cols-[25.5rem_20.5rem_minmax(0,1fr)] lg:gap-3 lg:p-3">
           <Panel id="station" active={active} className="max-lg:p-2.5">
-            {first && <p className="mb-2 font-semibold lg:hidden">1. Break something, below the slots.</p>}
             <StationPanel state={state} view={view} send={store.send} />
           </Panel>
           <Panel id="partner" active={active} className="!overflow-hidden">

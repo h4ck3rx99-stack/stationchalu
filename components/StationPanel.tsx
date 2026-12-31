@@ -73,7 +73,7 @@ function HandsCard({ state, view, send }: Props & { view: CaseStateView }) {
   if (task === null && job === undefined) return null;
   const done = task !== null && doneKey === task.key;
   return (
-    <section aria-labelledby="hands-title" data-testid="hands" className="rounded-lg bg-white p-2.5">
+    <section aria-labelledby="hands-title" data-testid="hands" className="rounded-lg bg-white p-2.5 max-lg:order-first">
       <h3 id="hands-title" className="sr-only">At the station</h3>
       {task !== null && (
         <div className="flex items-center gap-2.5">
@@ -100,7 +100,9 @@ function HandsCard({ state, view, send }: Props & { view: CaseStateView }) {
               {view.checklist?.technicianActions[0]?.text.en ??
                 (view.state === "HAZARD"
                   ? "Repair it below, then sign the danger off."
-                  : "Repair it below. The check starts by itself.")}
+                  : view.state === "VERIFYING"
+                    ? "The readings are being checked. Nothing to do."
+                    : "Repair it below. The check starts by itself.")}
             </span>
           </p>
           {job.status === "en_route"

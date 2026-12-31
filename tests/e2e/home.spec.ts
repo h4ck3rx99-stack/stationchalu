@@ -11,9 +11,9 @@ for (const viewport of viewports) {
     await page.goto("/");
 
     await expect(page.getByRole("heading", { level: 1, name: "StationChalu" })).toBeVisible();
-    await expect(
-      page.getByText("Takes a battery-swapping station from a fault report to a verified fix."),
-    ).toBeVisible();
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+      "content", /^Takes a battery-swapping station from a fault report to a verified fix\./,
+    );
     await expect(page.getByTestId("simulated-label")).toHaveText("Simulated data");
 
     const metrics = await page.evaluate(() => ({

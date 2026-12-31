@@ -90,6 +90,10 @@ function Cause({ cause, was, open, first, onOpen }: { cause: CauseState; was: nu
   );
 }
 
+/** On a phone, what matters now comes first: the proof, once there is something to prove. */
+const proofFirst = (view: CaseStateView, refused: Refused | null): boolean =>
+  refused !== null || view.state === "VERIFYING" || view.state === "CLOSED";
+
 function Causes({ view, before }: { view: CaseStateView; before: Props["before"] }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const top = view.ranking.slice(0, SHOWN_CAUSES);
@@ -160,7 +164,7 @@ function Checklist({ view, refused }: { view: CaseStateView; refused: Refused | 
   const held = live ? (checklist?.heldSimMs ?? 0) : 0;
   const failed = view.lastFailureReason;
   return (
-    <section aria-labelledby="proof-title" data-testid="checklist" data-outcome={checklist?.outcome ?? "none"}>
+    <section aria-labelledby="proof-title" data-testid="checklist" className={proofFirst(view, refused) ? "max-lg:-order-1" : ""} data-outcome={checklist?.outcome ?? "none"}>
       <div className="flex items-end justify-between gap-2">
         <h3 id="proof-title" className="font-bold leading-tight">Proof before closing
           <span className="block text-sm font-normal text-ink-soft">All six must hold for 3 minutes. Nobody can close it by hand.</span></h3>
@@ -202,7 +206,7 @@ function Timeline({ view }: { view: CaseStateView }) {
   return (
     <section aria-labelledby="timeline-title" className="flex min-h-0 flex-1 flex-col">
       <h3 id="timeline-title" className="font-bold">What happened</h3>
-      <ol tabIndex={0} aria-label="What happened, newest first" className="min-h-20 flex-1 overflow-y-auto text-[15px] leading-tight max-lg:max-h-80">
+      <ol tabIndex={0} aria-label="What happened, newest first" className="relative min-h-20 flex-1 overflow-y-auto text-[15px] leading-tight max-lg:max-h-80">
         {[...view.timeline].reverse().map((item) => (
           <li key={item.seq} className="flex gap-2.5 py-0.5">
             <time className="figures shrink-0 text-ink-soft">{clockText(item.simTime)}</time>
@@ -241,7 +245,7 @@ export function CasePanel({ state, view, before, refused }: Props) {
   const look = view.state === "CLOSED" ? "text-leaf" : Icon === WarningIcon ? "text-brick" : "";
   return (
     <div className="flex min-h-full flex-col gap-2 lg:h-full" data-testid="case" data-state={view.state}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 max-lg:-order-2">
         <h2 className={`flex items-center gap-1.5 text-xl font-bold leading-tight ${look}`}>{Icon !== null && <Icon className="size-6 shrink-0" />}{title}</h2>
         <p className="whitespace-nowrap text-sm text-ink-soft">{view.id.replace("case-", "Case ")}, {slots}</p>
       </div>
