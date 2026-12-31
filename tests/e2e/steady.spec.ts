@@ -2,6 +2,8 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { LAPTOP, PHONE, breakSlot, button, expectScreen, goTo, open } from "./helpers";
 
 const SMALL = { width: 360, height: 480 };
+/** At x10 this holds five on-off cycles of a loose connector, at x60 thirty. */
+const WATCH_MS = 10_000;
 const FAULTS: readonly [label: string, slot: number | null][] = [
   ["Something not on our list", 3], ["Power cut in the area", null], ["Station supply tripped", null],
   ["Low or unstable voltage", null], ["Charger failed", 3], ["Charger overheated", 3],
@@ -55,7 +57,7 @@ function moves(page: Page, forMs: number): Promise<string[]> {
   }, forMs);
 }
 
-// Three faults in a test, each seen in four windows at once, for 20 s at each speed. One session
+// Three faults in a test, each seen in four windows at once, for WATCH_MS at each speed. One session
 // for both speeds, because the server limits how many are opened in a minute.
 for (let first = 0; first < FAULTS.length; first += 3) {
   const some = FAULTS.slice(first, first + 3);
@@ -74,7 +76,7 @@ for (let first = 0; first < FAULTS.length; first += 3) {
       ];
       for (const speed of [10, 60]) {
         await atSpeed(laptop, speed);
-        const moved = await Promise.all(pages.map((page) => moves(page, 20_000)));
+        const moved = await Promise.all(pages.map((page) => moves(page, WATCH_MS)));
         expect(moved, `${label} at x${speed}: 1280, 360 station, 360 case, 360x480 partner`).toEqual([[], [], [], []]);
       }
       await context.close();
