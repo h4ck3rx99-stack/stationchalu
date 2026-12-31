@@ -72,7 +72,7 @@ button:disabled {
   outline-color: var(--color-marigold);
 }
 
-/* New content takes no taps for a moment (lib/client/taps.ts), and shows that. */
+/* The phone takes no taps for a moment after a change (lib/client/taps.ts), and shows that. */
 [data-settling] :is(button, a):not([data-instant]),
 button[aria-disabled="true"] {
   opacity: 0.55;

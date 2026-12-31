@@ -5,13 +5,21 @@
  */
 import type { AppState, CaseStateView, Reason } from "../engine";
 import type { CommandReply } from "../session/http";
-import { stillShows } from "./view";
+import { flickers, stillShows } from "./view";
 
 export const POLL_MS = 1_000;
 const RETRY_MS = 2_000;
 const TIMEOUT_MS = 10_000;
 /** A new session starts at 1x, which is too slow to watch a 3 minute check. */
 export const DEMO_SPEED = 10;
+
+/**
+ * Our assumption, the same as the server's before it checks a repair by itself:
+ * one good reading proves nothing, half a simulated minute of them does.
+ */
+const REPAIRED_AFTER_MS = 30_000;
+/** A fault that comes and goes looks repaired half of the time, so it needs far longer. */
+const FLICKER_GONE_AFTER_MS = 10 * 60_000;
 
 export type Command = { readonly type: string } & Readonly<Record<string, string | number | null | undefined>>;
 
@@ -22,7 +30,11 @@ export interface Refused {
   readonly reason: Reason;
   /** Simulated time of the refusal. */
   readonly at: number;
-  /** The readings have moved on since. It never becomes current again. */
+  /** This device's time of the refusal, so that it can be read before it goes. */
+  readonly shownAt: number;
+  /** Simulated time since when the readings no longer show the fault, or null while they do. */
+  readonly goodSince: number | null;
+  /** Repaired, or the case has moved on. It never becomes current again. */
   readonly past: boolean;
 }
 
@@ -146,6 +158,8 @@ export class StationStore {
 
   private accept(state: AppState, etag: string | null): void {
     const known = this.snapshot.state;
+    // An answer about a danger overtakes the queue, so an older state may arrive after a newer one.
+    if (known !== null && state.clock.simTime < known.clock.simTime) return;
     const before = { ...this.snapshot.before };
     for (const view of state.cases) {
       const earlier = known?.cases.find((each) => each.id === view.id && each.openedAt === view.openedAt);
@@ -156,8 +170,11 @@ export class StationStore {
     const about = state.cases.find((view) => view.id === refused?.caseId);
     if (about === undefined) refused = null;
     else if (refused !== null && !refused.past) {
-      const over = ["VERIFYING", "CLOSED", "HAZARD"].includes(about.state) || !stillShows(refused.reason, state.readings);
-      if (over) refused = { ...refused, past: true };
+      const now = state.clock.simTime;
+      const goodSince = stillShows(refused.reason, state.readings) ? null : (refused.goodSince ?? now);
+      const enough = flickers(about) ? FLICKER_GONE_AFTER_MS : REPAIRED_AFTER_MS;
+      const repaired = goodSince !== null && now - goodSince >= enough;
+      refused = { ...refused, goodSince, past: repaired || ["VERIFYING", "CLOSED", "HAZARD"].includes(about.state) };
     }
     this.etag = etag;
     this.set({ state, before, refused, newsAt: Date.now(), link: "live", errorCode: null });
@@ -169,11 +186,11 @@ export class StationStore {
 
   /**
    * A tap by a person: one tap, one command. While one is on its way, another
-   * tap does nothing and gives undefined. A danger is always let through.
+   * tap does nothing and gives undefined. A danger waits for nobody.
    */
   readonly tap = (command: Command): Promise<Sent> | undefined => {
-    const danger = command.type === "answer_hazard_question" && command.answer !== "no";
-    return this.waiting > 0 && !danger ? undefined : this.send(command);
+    if (command.type === "answer_hazard_question" && command.answer !== "no") return this.sendAtOnce(command);
+    return this.waiting > 0 ? undefined : this.send(command);
   };
 
   /** Sends a command after those already on their way. Never throws. */
@@ -185,6 +202,14 @@ export class StationStore {
     this.queue = sent;
     return sent;
   };
+
+  /** Ahead of everything that is on its way, however long that takes. */
+  private sendAtOnce(command: Command): Promise<Sent> {
+    this.waiting += 1;
+    this.pause();
+    this.set({ sending: true });
+    return this.post(command);
+  }
 
   private async post(command: Command): Promise<Sent> {
     let reply: CommandReply | null = null;
@@ -221,6 +246,6 @@ export class StationStore {
     if (command.type !== "say_fixed" || reply.ok || reply.error?.code !== "still_broken" || reply.reason === null) return;
     const caseId = typeof command.caseId === "string" ? command.caseId : (reply.state.cases[0]?.id ?? "");
     this.refusals += 1;
-    this.set({ refused: { id: this.refusals, caseId, reason: reply.reason, at: reply.state.clock.simTime, past: false } });
+    this.set({ refused: { id: this.refusals, caseId, reason: reply.reason, at: reply.state.clock.simTime, shownAt: Date.now(), goodSince: null, past: false } });
   }
 }

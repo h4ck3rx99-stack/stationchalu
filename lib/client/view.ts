@@ -75,6 +75,11 @@ export function stillShows({ code, conditionId, slot }: Reason, readings: Statio
   }
 }
 
+/** True when diagnosis has seen the current come and go. It looks at every reading, the screen only at some. */
+export function flickers(view: CaseStateView): boolean {
+  return view.ranking.some((cause) => cause.evidence.some((item) => item.summary.includes("drops in and out")));
+}
+
 /** Changes when a new danger begins, so that the phone comes to the front once for each. */
 export function dangerKey(view: CaseStateView | null): string | null {
   const screen = phoneScreen(view);

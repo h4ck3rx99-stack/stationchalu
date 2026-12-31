@@ -84,8 +84,8 @@ export function HazardQuestion({ view, texts, lang, clockOffset, notice, onAnswe
       */}
       <div className="space-y-1.5 border-t-2 border-steel p-2">
         <div className="grid grid-cols-2 gap-1.5">
-          <Button kind="danger" className="min-h-12 text-lg" onClick={() => onAnswer("yes")}>{answer("yes")}</Button>
-          <Button className="min-h-12 px-1 text-lg" onClick={() => onAnswer("not_sure")}>{answer("not_sure")}</Button>
+          <Button always kind="danger" className="min-h-12 text-lg" onClick={() => onAnswer("yes")}>{answer("yes")}</Button>
+          <Button always className="min-h-12 px-1 text-lg" onClick={() => onAnswer("not_sure")}>{answer("not_sure")}</Button>
         </div>
         <div className="flex gap-1.5">
           <Button className="h-12 min-w-0 flex-1 text-lg" disabled={!allSeen} onClick={() => onAnswer("no")} aria-describedby="hazard-hint">{answer("no")}</Button>

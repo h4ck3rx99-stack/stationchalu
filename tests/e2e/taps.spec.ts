@@ -193,7 +193,70 @@ test("a refusal disappears from the phone while it is still open there", async (
   await expect(page.getByTestId("refusal")).toBeVisible();
   await settled(page);
   await button(page, "Repair: Charger failed").click();
+  // Long enough to be read, then gone, because the slot really charges.
+  await page.waitForTimeout(3_000);
+  await expect(page.getByTestId("refusal")).toBeVisible();
+  await expect(page.getByTestId("refusal")).toHaveCount(0, { timeout: 8_000 });
+});
+
+test("a refusal stays while the fault only flickers", async ({ page }) => {
+  await open(page);
+  await page.getByRole("combobox", { name: "Clock speed" }).selectOption("1");
+  await expect(page.getByRole("combobox", { name: "Clock speed" })).toHaveValue("1");
+  await breakSlot(page, "Loose or dirty connector");
+  await expectScreen(page, "check");
+  await settled(page);
+  await button(page, HI.fixed).click();
+  await expect(page.getByTestId("refusal")).toBeVisible();
+  // At x1 the contact is lost for 10 s and back for 10 s: 12 s hold several good readings.
+  for (let i = 0; i < 24; i += 1) {
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId("refusal")).toBeVisible({ timeout: 100 });
+  }
+  await button(page, HI.okay).click();
   await expect(page.getByTestId("refusal")).toHaveCount(0);
+});
+
+for (const [name, answer] of [["Yes", HI.yes], ["Not sure", HI.notSure], ["an item", "चिंगारी"]] as const) {
+  test(`in a danger, ${name} goes ahead of a command that hangs`, async ({ page }) => {
+    await open(page);
+    await report(page, UNCLEAR);
+    await expectScreen(page, "hazard_question");
+    await settled(page);
+    await page.route("**/api/command", (route) =>
+      (route.request().postDataJSON() as { type: string }).type === "place_battery" ? undefined : route.continue());
+    await button(page, "Place").click();
+    await expect(button(page, "Break")).toHaveAttribute("aria-disabled", "true");
+    await expect(button(page, answer)).not.toHaveAttribute("aria-disabled", "true");
+    await button(page, answer).click();
+    await expectScreen(page, "hazard", 2_000);
+  });
+}
+
+test("changing tabs does not block the next tap", async ({ page }) => {
+  await open(page, PHONE);
+  await breakSlot(page);
+  await goTo(page, "Partner");
+  await expectScreen(page, "check");
+  await settled(page);
+  const sent = commands(page);
+  await goTo(page, "Station");
+  await goTo(page, "Partner");
+  await button(page, HI.notSure).click();
+  await expect.poll(() => sent.length).toBe(1);
+});
+
+test("a danger question that comes while another tab is open waits until it has been seen", async ({ page }) => {
+  await open(page, PHONE);
+  await report(page, "बैटरी चार्ज नहीं हो रही है");
+  await goTo(page, "Station");
+  await page.request.post("/api/command", { data: { type: "report", text: UNCLEAR } });
+  // It comes to the front by itself.
+  await expect(page.getByTestId("hazard-question")).toBeVisible();
+  await expect(page.locator("#panel-partner")).toHaveAttribute("data-settling", "");
+  const sent = commands(page);
+  await button(page, HI.no).click({ force: true });
+  expect(sent).toEqual([]);
 });
 
 test("notices go when they no longer apply", async ({ page, context }) => {

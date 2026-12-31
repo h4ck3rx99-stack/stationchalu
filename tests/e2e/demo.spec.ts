@@ -35,7 +35,7 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
     await button(page, HI.doesNotCharge).click();
     await goTo(page, "Case");
     await expect(page.getByTestId("cause-C4")).toContainText(/up \d\d/);
-    await expect(page.getByTestId("cause-C4")).toContainText("Confirmed by the readings");
+    await expect(page.getByTestId("cause-why")).toContainText("Confirmed by the readings");
     await inView();
     await goTo(page, "Partner");
     // 79% is just under the line, so there may be one more question.

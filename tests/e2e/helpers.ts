@@ -12,6 +12,7 @@ export const HI = {
   okay: "ठीक है",
   no: "नहीं",
   notSure: "पक्का नहीं पता",
+  yes: "हां",
   callTechnician: "टेक्नीशियन बुलाइए",
   report: "दिक्कत लिखिए",
   send: "भेजें",

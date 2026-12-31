@@ -80,7 +80,8 @@ function Notices({ snapshot, old, onReset }: { snapshot: Snapshot; old: boolean;
 
 function Panel({ id, active, className, children }: { id: Tab; active: Tab; className: string; children: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
-  useEffect(() => (panel.current === null ? undefined : guardTaps(panel.current)), []);
+  // Only the partner answers questions. The other panels are tools: every tap there counts.
+  useEffect(() => (id !== "partner" || panel.current === null ? undefined : guardTaps(panel.current)), [id]);
   return (
     <section ref={panel} data-scrolls="" id={`panel-${id}`} aria-label={TABS.find((tab) => tab.id === id)?.en}
       className={`relative min-h-0 min-w-0 overflow-y-auto ${active === id ? "" : "max-lg:hidden"} ${className}`}>
@@ -113,7 +114,10 @@ export function App() {
         {first && <p data-testid="guide" className="flex-1 text-center font-semibold max-lg:hidden">1. Break something, at the bottom left.</p>}
         <div className="ml-auto"><Clock snapshot={snapshot} onSpeed={(speed) => void store.send({ type: "set_speed", speed })} /></div>
       </header>
-      <Notices snapshot={snapshot} old={old} onReset={() => void store.send({ type: "reset_session" })} />
+      {/* Over the page: connections come and go, and must not push the buttons about. */}
+      <div className="pointer-events-none relative z-20 h-0 [&_button]:pointer-events-auto">
+        <Notices snapshot={snapshot} old={old} onReset={() => void store.send({ type: "reset_session" })} />
+      </div>
 
       {first && <p data-testid="guide-small" className="bg-bench px-3 py-1 text-center font-semibold text-white lg:hidden">1. Break something, on the Station screen.</p>}
 

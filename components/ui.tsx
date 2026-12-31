@@ -13,16 +13,16 @@ export const Sending = createContext(false);
 
 interface Props extends ComponentProps<"button"> {
   readonly kind?: keyof typeof KINDS;
-  /** Sends no command, so it always works. */
-  readonly local?: boolean;
+  /** Works even while a command is on its way: it sends none, or it is about a danger. */
+  readonly always?: boolean;
 }
 
 /**
  * While a command is on its way a button is `aria-disabled` and not `disabled`,
  * so that somebody using the keyboard does not lose their place.
  */
-export function Button({ kind = "plain", local = false, className = "", onClick, ...rest }: Props) {
-  const off = useContext(Sending) && !local;
+export function Button({ kind = "plain", always = false, className = "", onClick, ...rest }: Props) {
+  const off = useContext(Sending) && !always;
   return (
     <button type="button" {...rest} aria-disabled={off || undefined}
       onClick={(event) => { if (off) event.preventDefault(); else onClick?.(event); }}

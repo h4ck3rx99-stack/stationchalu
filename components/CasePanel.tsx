@@ -16,8 +16,6 @@ interface Props {
 }
 
 const SHOWN_CAUSES = 3;
-/** Later on, the proof below matters more than the clues. */
-const firstEvidence = (view: CaseStateView): number => (view.state === "DIAGNOSING" ? 3 : 1);
 /** Rounded down: 79.5% has not reached the 80% that is needed to act. */
 const percentOf = (probability: number): number => Math.floor(probability * 100 + 1e-9);
 
@@ -48,46 +46,45 @@ function Evidence({ item }: { item: EvidenceState }) {
   );
 }
 
-function Cause({ cause, was, open, first, onOpen }: { cause: CauseState; was: number | undefined; open: boolean; first: number; onOpen: () => void }) {
-  const [all, setAll] = useState(false);
+function CauseRow({ cause, was, open, onOpen }: { cause: CauseState; was: number | undefined; open: boolean; onOpen: () => void }) {
   const percent = percentOf(cause.probability);
   const change = was === undefined ? 0 : percent - percentOf(was);
-  // A compared answer matters most: it says whether to believe the partner's word.
-  const evidence = [...cause.evidence].sort((a, b) => Number(b.confirmation !== undefined) - Number(a.confirmation !== undefined));
-  const shown = all ? evidence : evidence.slice(0, first);
   return (
     <li data-testid={`cause-${cause.causeId}`}>
-      <button type="button" aria-expanded={open} onClick={onOpen} className="grid min-h-8 w-full grid-cols-[1fr_auto_3.25rem] items-center gap-x-2 rounded text-left max-lg:min-h-11">
-        <span className={`leading-tight ${open ? "font-bold" : ""}`}>{CAUSE_NAMES[cause.causeId]}</span>
-        <span className="text-sm">
+      <button type="button" aria-expanded={open} aria-controls="cause-why" onClick={onOpen}
+        className="grid h-8 w-full grid-cols-[1fr_auto_3.25rem] content-center items-center gap-x-2 rounded text-left max-lg:h-11">
+        <span className={`truncate leading-tight ${open ? "font-bold underline decoration-2 underline-offset-4" : ""}`}>{CAUSE_NAMES[cause.causeId]}</span>
+        <span className="text-sm leading-none">
           {change !== 0 && (
-            <span className={`flex items-center gap-0.5 rounded px-1 font-bold ${change > 0 ? "bg-leaf-tint text-leaf" : "bg-brick-tint text-brick"}`}>
+            <span className={`flex items-center gap-0.5 rounded px-1 py-0.5 font-bold ${change > 0 ? "bg-leaf-tint text-leaf" : "bg-brick-tint text-brick"}`}>
               {change > 0 ? <UpIcon /> : <DownIcon />}{change > 0 ? "up" : "down"} {Math.abs(change)}
             </span>
           )}
         </span>
         <span className="figures text-right text-2xl font-bold leading-none">{percent}%</span>
-        <span aria-hidden="true" className="col-span-3 h-1.5 overflow-hidden rounded-full bg-steel">
+        <span aria-hidden="true" className="col-span-3 mt-0.5 h-1.5 overflow-hidden rounded-full bg-steel">
           <span className="block h-full rounded-full bg-ink transition-[width] duration-500" style={{ width: `${percent}%` }} />
         </span>
       </button>
-      {open && (
-        <div className="pb-1 pt-1.5">
-          <ul className="space-y-1">{shown.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
-          {evidence.length > first && (
-            <button type="button" className="mt-0.5 min-h-6 text-sm font-semibold underline max-lg:min-h-11" onClick={() => setAll(!all)}>
-              {all ? "Show less" : `Show ${evidence.length - first} more`}
-            </button>
-          )}
-          {cause.unknowns.length > 0 && (
-            <p className="mt-1 flex gap-1.5 text-[15px] leading-tight text-ink-soft">
-              <QuestionIcon className="mt-0.5 size-4 shrink-0" />
-              <span><strong>Still unknown:</strong> {cause.unknowns.slice(0, 2).map((each) => each.charAt(0).toLowerCase() + each.slice(1)).join("; ")}{cause.unknowns.length > 2 ? `; ${cause.unknowns.length - 2} more` : ""}.</span>
-            </p>
-          )}
-        </div>
-      )}
     </li>
+  );
+}
+
+/** What points to the chosen cause. Always equally high, because the evidence changes with every reading. */
+function Why({ cause }: { cause: CauseState }) {
+  // A compared answer matters most: it says whether to believe the partner's word.
+  const evidence = [...cause.evidence].sort((a, b) => Number(b.confirmation !== undefined) - Number(a.confirmation !== undefined));
+  return (
+    <div id="cause-why" data-testid="cause-why" role="region" tabIndex={0} aria-label={`What points to: ${CAUSE_NAMES[cause.causeId]}`}
+      className="relative mt-1.5 h-44 overflow-y-auto rounded-md bg-white px-2 py-1.5 lg:h-[6.75rem]">
+      <ul className="space-y-1">{evidence.map((item) => <Evidence key={item.summary} item={item} />)}</ul>
+      {cause.unknowns.length > 0 && (
+        <p className="mt-1 flex gap-1.5 text-[15px] leading-tight text-ink-soft">
+          <QuestionIcon className="mt-0.5 size-4 shrink-0" />
+          <span><strong>Still unknown:</strong> {cause.unknowns.map((each) => each.charAt(0).toLowerCase() + each.slice(1)).join("; ")}.</span>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -98,17 +95,18 @@ const proofFirst = (view: CaseStateView, refused: Refused | null): boolean =>
 function Causes({ view, before }: { view: CaseStateView; before: Props["before"] }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const top = view.ranking.slice(0, SHOWN_CAUSES);
-  const open = top.some((cause) => cause.causeId === chosen) ? chosen : top[0]?.causeId;
+  const open = top.find((cause) => cause.causeId === chosen) ?? top[0];
   return (
     <section aria-labelledby="causes-title">
       <h3 id="causes-title" className="flex flex-wrap items-baseline justify-between gap-x-3 font-bold">
         Likely causes <span className="text-sm font-normal text-ink-soft">Check {view.checksThisCase} of {view.maxChecksPerCase} used. Chances are our assumptions.</span>
       </h3>
-      <ol className="space-y-0.5">
+      <ol>
         {top.map((cause) => (
-          <Cause key={cause.causeId} cause={cause} was={before?.[cause.causeId]} open={cause.causeId === open} first={firstEvidence(view)} onOpen={() => setChosen(cause.causeId)} />
+          <CauseRow key={cause.causeId} cause={cause} was={before?.[cause.causeId]} open={cause === open} onOpen={() => setChosen(cause.causeId)} />
         ))}
       </ol>
+      {open !== undefined && <Why cause={open} />}
     </section>
   );
 }
@@ -219,7 +217,7 @@ function Timeline({ view }: { view: CaseStateView }) {
   return (
     <section aria-labelledby="timeline-title" className="flex min-h-0 flex-1 flex-col">
       <h3 id="timeline-title" className="font-bold">What happened</h3>
-      <ol tabIndex={0} aria-label="What happened, newest first" className="relative min-h-20 flex-1 overflow-y-auto text-[15px] leading-tight max-lg:max-h-80">
+      <ol tabIndex={0} aria-label="What happened, newest first" className="relative min-h-14 flex-1 overflow-y-auto text-[15px] leading-tight max-lg:max-h-80">
         {[...view.timeline].reverse().map((item) => (
           <li key={item.seq} className="flex gap-2.5 py-0.5">
             <time className="figures shrink-0 text-ink-soft">{clockText(item.simTime)}</time>
@@ -258,7 +256,7 @@ export function CasePanel({ state, view, before, refused, old }: Props) {
   const look = view.state === "CLOSED" ? "text-leaf" : Icon === WarningIcon ? "text-brick" : "";
   return (
     <div className="flex min-h-full flex-col gap-2 lg:h-full" data-testid="case" data-state={view.state}>
-      <div className="flex items-center justify-between gap-2 max-lg:-order-2">
+      <div className="flex items-center justify-between gap-2 max-lg:-order-2 max-lg:h-14">
         <h2 className={`flex items-center gap-1.5 text-xl font-bold leading-tight ${look}`}>{Icon !== null && <Icon className="size-6 shrink-0" />}{title}</h2>
         <p className="whitespace-nowrap text-sm text-ink-soft">{view.id.replace("case-", "Case ")}, {slots}</p>
       </div>

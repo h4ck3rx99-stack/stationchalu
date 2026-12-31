@@ -7,11 +7,15 @@ import { INSTANT } from "../lib/client/taps";
 import { clockText, currentCase, momentKey, phoneScreen } from "../lib/client/view";
 import { PHONE, QUICK_REPORTS } from "../lib/i18n/phone";
 import { reasonWords, replyWords, type Lang, type Words } from "../lib/i18n/reasons";
+import { useNow } from "./hooks";
 import { HazardQuestion, HazardScreen, SEND_WIDTH } from "./Hazard";
 import { CheckIcon, CrossIcon, WaitIcon, WrenchIcon } from "./icons";
 import { Listen } from "./Listen";
 import { Meter, isMeterUnit } from "./Meter";
 import { Button } from "./ui";
+
+/** Our assumption: nobody reads a refusal in less. */
+const READABLE_MS = 6_000;
 
 interface Props {
   readonly state: AppState;
@@ -46,17 +50,29 @@ function Message({ icon, title, why, children }: { icon?: ReactNode; title: stri
   );
 }
 
-function Check({ check, view, lang, isFix, onAnswer }: {
-  check: CheckDefinition; view: CaseStateView; lang: Lang; isFix: boolean; onAnswer: (answer: string) => void;
+/** What became of the last tap: a refusal that still holds, or a short word. */
+function News({ refused, notice, lang }: { refused: Refused | null; notice: Words | null; lang: Lang }) {
+  if (notice !== null) return <p role="status" className="rounded-md bg-marigold-tint px-2 py-1 font-semibold leading-tight">{notice[lang]}</p>;
+  if (refused === null) return null;
+  return (
+    <p className="flex items-center gap-1.5 rounded-md bg-brick-tint px-2 py-1 font-semibold leading-tight text-brick">
+      <CrossIcon className="size-5 shrink-0" />{reasonWords(refused.reason)[lang]}
+    </p>
+  );
+}
+
+function Check({ check, view, lang, isFix, news, onAnswer }: {
+  check: CheckDefinition; view: CaseStateView; lang: Lang; isFix: boolean; news: ReactNode; onAnswer: (answer: string) => void;
 }) {
   const again = followUpWords(view);
   return (
     <div className="flex flex-col gap-2.5" data-testid="check">
-      <div className="flex items-center gap-3">
+      {/* As high as the picture, always: news takes the place of the words, so the answers below never move. */}
+      <div className="flex h-[4.75rem] items-center gap-3 lg:h-[5.5rem]">
         {/* Drawn in our own files; the words beside it say the same. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={`/${check.picture}.svg`} alt="" width={112} height={84} className="h-auto w-22 shrink-0 lg:w-28 rounded-md border-2 border-steel-deep bg-white" />
-        <p className="text-lg font-semibold leading-snug">{PHONE[isFix ? "fixNow" : "checkNow"][lang]}</p>
+        {news ?? <p className="text-lg font-semibold leading-snug">{PHONE[isFix ? "fixNow" : "checkNow"][lang]}</p>}
       </div>
       {again !== null && <p className="rounded-md bg-marigold-tint px-2.5 py-1.5 font-semibold leading-snug">{again[lang]}</p>}
       <h3 className="text-[22px] font-bold leading-snug">{lang === "hi" ? check.textHi : check.textEn}</h3>
@@ -98,23 +114,24 @@ function Refusal({ refused, lang, onClose }: { refused: Refused; lang: Lang; onC
         <p className="text-2xl font-bold leading-snug">{reasonWords(reason)[lang]}</p>
         <p className="text-lg leading-snug">{PHONE.notFixedWhy[lang]}</p>
       </div>
-      <Button ref={button} local kind="plain" className="mt-auto min-h-14 text-xl" onClick={onClose}>{PHONE.understood[lang]}</Button>
+      <Button ref={button} always kind="plain" className="mt-auto min-h-14 text-xl" onClick={onClose}>{PHONE.understood[lang]}</Button>
     </div>
   );
 }
 
-function Verifying({ view, lang }: { view: CaseStateView; lang: Lang }) {
+function Verifying({ view, lang, news }: { view: CaseStateView; lang: Lang; news: ReactNode }) {
   const { checklist } = view;
   const [action] = checklist?.actions ?? [];
   const held = checklist?.heldSimMs ?? 0;
   const [failure] = checklist?.failures ?? [];
   if (action !== undefined) {
-    return <Message icon={<WaitIcon className="size-10" />} title={action.text[lang]} why={PHONE.checkingWhy[lang]} />;
+    return <Message icon={<WaitIcon className="size-10" />} title={action.text[lang]} why={PHONE.checkingWhy[lang]}>{news}</Message>;
   }
   return (
     <Message icon={<WaitIcon className="size-10" />} title={PHONE.checking[lang]} why={PHONE.checkingWhy[lang]}>
       <p className="flex items-baseline gap-2"><span className="figures text-5xl font-bold leading-none">{clockText(held, true)}</span><span className="text-lg">{PHONE.held[lang]}</span></p>
       {failure !== undefined && failure.code !== "good_so_far" && <p className="text-lg font-semibold leading-snug">{reasonWords(failure)[lang]}</p>}
+      {news}
     </Message>
   );
 }
@@ -128,7 +145,8 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const [readId, setReadId] = useState(0);
   const screen = phoneScreen(view);
   const caseId = view?.id ?? null;
-  // Only while the readings still show the fault. After that it is history, on the case screen.
+  const now = useNow(500);
+  // Until the fault is really repaired. After that it is history, on the case screen.
   const refused = latest?.past === false ? latest : null;
   // A notice belongs to the moment it was made for: "no internet" to being offline, the rest to one instruction.
   const notice = told !== null && (told.offline ? offline : told.moment === momentKey(view)) ? told.words : null;
@@ -160,6 +178,17 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const isDanger = screen === "hazard_question" || screen === "hazard";
   const canSayFixed = ["check", "fix", "please_wait", "waiting_power", "technician"].includes(screen);
 
+  // The big refusal also stays long enough to be read.
+  const readable = latest !== null && (!latest.past || now - latest.shownAt < READABLE_MS);
+  const overlay = readable && latest.id !== readId && !isDanger ? latest : null;
+  /** What can be tapped now, by meaning. Any change makes the phone wait a moment (lib/client/taps.ts). */
+  const offer = [
+    caseId, screen, check?.id, view?.round, view?.checksThisCase, view?.checkFollowUp, view?.hazard.deadlineServerTime, overlay?.id,
+  ].join(" ");
+
+  const dismissed = refused !== null && refused.id === readId ? refused : null;
+  const news = notice === null && dismissed === null ? null : <News refused={dismissed} notice={notice} lang={lang} />;
+
   const message: { title: Words; why: Words } | null =
     screen === "please_wait" ? { title: PHONE.pleaseWait, why: PHONE.pleaseWaitWhy }
       : screen === "waiting_power" ? { title: PHONE.waitingPower, why: PHONE.waitingPowerWhy }
@@ -171,20 +200,20 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const speech =
     screen === "hazard_question" ? hazardQuestionSpeech(lang)
       : screen === "hazard" ? state.hazardTexts.message[lang]
-        : refused !== null && refused.id !== readId ? `${PHONE.notFixed[lang]}। ${reasonWords(refused.reason)[lang]} ${PHONE.notFixedWhy[lang]}`
+        : overlay !== null ? `${PHONE.notFixed[lang]}। ${reasonWords(overlay.reason)[lang]} ${PHONE.notFixedWhy[lang]}`
           : check && view ? checkSpeech(check, view, lang)
             : screen === "verifying" ? `${view?.checklist?.actions[0]?.text[lang] ?? PHONE.checking[lang]} ${PHONE.checkingWhy[lang]}`
               : message !== null ? `${message.title[lang]} ${message.why[lang]}`
                 : `${FALLBACK_GREETINGS[0][lang]} ${PHONE.whatIsWrong[lang]} ${PHONE.tapOrWrite[lang]}`;
 
   return (
-    <div lang={lang} data-testid="phone" data-screen={screen}
+    <div lang={lang} data-testid="phone" data-screen={screen} data-offer={offer}
       className="flex h-full flex-col overflow-hidden bg-enamel lg:rounded-[26px] lg:border-[7px] lg:border-ink">
       <div className="flex items-center gap-1.5 border-b-2 border-steel px-2.5 py-1">
         <h2 className="sr-only">{PHONE.title[lang]}</h2>
         {state.basicMode && <p title={PHONE.basicModeWhy[lang]} className="mr-auto text-sm font-semibold text-ink-soft">{PHONE.basicMode[lang]}</p>}
         <Listen key={speech} text={speech} lang={lang} />
-        <Button local {...INSTANT} className="h-11 px-3" lang={lang === "hi" ? "en" : "hi"} onClick={() => setLang(lang === "hi" ? "en" : "hi")}>{PHONE.otherLanguage[lang]}</Button>
+        <Button always {...INSTANT} className="h-11 px-3" lang={lang === "hi" ? "en" : "hi"} onClick={() => setLang(lang === "hi" ? "en" : "hi")}>{PHONE.otherLanguage[lang]}</Button>
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -202,6 +231,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
                   <Button key={each.en} className="min-h-14 justify-start px-3 text-left text-lg" onClick={() => report(each[lang])}>{each[lang]}</Button>
                 ))}
                 <p className="text-ink-soft">{PHONE.tapOrWrite[lang]}</p>
+              {news}
               </div>
             )}
             {!isDanger && said !== null && said.caseId === caseId && screen !== "home" && screen !== "closed" && (
@@ -209,22 +239,17 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
                 <span className="sr-only">{PHONE.youSaid[lang]}: </span>{said.text}
               </p>
             )}
-            {!isDanger && notice !== null && <p role="status" className="mb-2.5 rounded-md bg-marigold-tint px-2.5 py-1.5 font-semibold leading-snug">{notice[lang]}</p>}
-            {!isDanger && refused !== null && refused.id === readId && (
-              <p className="mb-2.5 flex items-center gap-2 rounded-md bg-brick-tint px-2.5 py-1.5 font-semibold leading-snug text-brick">
-                <CrossIcon className="size-5 shrink-0" />{reasonWords(refused.reason)[lang]}
-              </p>
-            )}
             {check && view && (
-              <Check check={check} view={view} lang={lang} isFix={screen === "fix"}
+              <Check check={check} view={view} lang={lang} isFix={screen === "fix"} news={news}
                 onAnswer={(answer) => act({ type: "answer_check", caseId, checkId: check.id, answer })} />
             )}
-            {screen === "verifying" && view !== null && <Verifying view={view} lang={lang} />}
+            {screen === "verifying" && view !== null && <Verifying view={view} lang={lang} news={news} />}
             {message !== null && (
               <Message title={message.title[lang]} why={message.why[lang]}
                 icon={screen === "closed" ? <CheckIcon className="size-14 rounded-full bg-leaf p-2.5 text-white" />
                   : screen === "technician" ? <WrenchIcon className="size-12" /> : <WaitIcon className="size-12" />}>
                 {screen === "closed" && <p className="text-lg">{PHONE.newProblem[lang]}</p>}
+                {news}
               </Message>
           )}
         </div>
@@ -246,7 +271,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
             </form>
           </div>
         )}
-        {refused !== null && refused.id !== readId && !isDanger && <Refusal key={refused.id} refused={refused} lang={lang} onClose={() => setReadId(refused.id)} />}
+        {overlay !== null && <Refusal key={overlay.id} refused={overlay} lang={lang} onClose={() => setReadId(overlay.id)} />}
       </div>
     </div>
   );

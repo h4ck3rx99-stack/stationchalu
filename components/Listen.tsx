@@ -29,7 +29,7 @@ export function Listen({ text, lang }: { text: string; lang: Lang }) {
     setSpeaking(true);
   };
   return (
-    <Button local {...INSTANT} className="h-11 px-3" onClick={toggle} data-testid="listen" data-speech={text}>
+    <Button always {...INSTANT} className="h-11 px-3" onClick={toggle} data-testid="listen" data-speech={text}>
       {speaking ? <StopIcon className="size-5" /> : <SpeakerIcon className="size-5" />}
       {PHONE[speaking ? "stopReading" : "readAloud"][lang]}
     </Button>
