@@ -1,5 +1,6 @@
 import type { NewEvent } from "../../core/case";
 import type { SwapCheckId, SwapOutcome } from "../../core/diagnose";
+import type { PowerAnswer } from "../../core/safety";
 import type { StationEvent } from "../../core/types";
 import type { EventRow } from "../db";
 
@@ -33,13 +34,70 @@ export interface SwapComparedEvent {
   readonly outcome: SwapOutcome;
 }
 
-type EngineEvent = TechnicianArrivedEvent | SwapComparedEvent;
+/** "Is the power back?" was sent to the partner, during a wait for power without readings. */
+export interface PowerQuestionAskedEvent {
+  readonly type: "power_question_asked";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "system";
+  readonly sessionId: string;
+  readonly caseId: string;
+  /** Server time, because a person answers in real time whatever the speed of the clock. */
+  readonly deadlineServerTime: number;
+  /** `unconfirmed`: the readings show no supply, but nobody has said that the area is dark too. */
+  readonly why: "silent" | "unconfirmed";
+}
+
+/** The partner did something while we waited for an answer, so they are there and get the whole time again. */
+export interface PartnerSeenEvent {
+  readonly type: "partner_seen";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "partner";
+  readonly sessionId: string;
+  readonly caseId: string;
+  readonly deadlineServerTime: number;
+}
+
+/** The partner has until then to answer the open check: the station is silent, so nothing else would go on. */
+export interface CheckMessageEvent {
+  readonly type: "check_message";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "system";
+  readonly sessionId: string;
+  readonly caseId: string;
+  readonly message: 1 | 2;
+  readonly deadlineServerTime: number;
+}
+
+/** `withdrawn`: a danger or new readings came first, so it says nothing about the partner. */
+export type PowerQuestionOutcome = PowerAnswer | "unanswered" | "withdrawn";
+
+export interface PowerQuestionClosedEvent {
+  readonly type: "power_question_closed";
+  readonly seq: number;
+  readonly simTime: number;
+  readonly actor: "partner" | "system";
+  readonly sessionId: string;
+  readonly caseId: string;
+  readonly outcome: PowerQuestionOutcome;
+  /** What the partner typed, if they typed the answer. */
+  readonly text: string | null;
+}
+
+type EngineEvent = TechnicianArrivedEvent | SwapComparedEvent | PowerQuestionAskedEvent | PowerQuestionClosedEvent | PartnerSeenEvent | CheckMessageEvent;
+type WithoutSeq<T> = T extends unknown ? Omit<T, "seq"> : never;
 export type LogEvent = StationEvent | EngineEvent;
 /** An event before the log gives it a `seq`. */
-export type NewLogEvent = NewEvent | Omit<TechnicianArrivedEvent, "seq"> | Omit<SwapComparedEvent, "seq">;
+export type NewLogEvent = NewEvent | WithoutSeq<EngineEvent>;
+
+const ENGINE_TYPES: ReadonlySet<string> = new Set<EngineEvent["type"]>([
+  "technician_arrived", "swap_compared", "power_question_asked", "power_question_closed", "partner_seen", "check_message",
+]);
 
 export function coreEvents(events: readonly LogEvent[]): StationEvent[] {
-  return events.filter((event) => event.type !== "technician_arrived" && event.type !== "swap_compared");
+  return events.filter((event): event is StationEvent => !ENGINE_TYPES.has(event.type));
 }
 
 export function toRow(event: LogEvent, serverTime: number): EventRow {

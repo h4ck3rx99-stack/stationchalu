@@ -3,6 +3,7 @@ export { apply, type EngineCommand, type EngineCommandType, type Outcome, type R
 export { fromRow, toRow, type LogEvent } from "./events";
 export type { ShownAction } from "./handling";
 export type { ConditionCode, ConditionState, Reason } from "./reasons";
+export { partnerSeen } from "./power";
 export { openingEvents } from "./scenario";
 export {
   buildState,

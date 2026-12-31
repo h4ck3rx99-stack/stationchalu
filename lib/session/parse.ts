@@ -1,5 +1,5 @@
 /** Checks a command from the outside, field by field. Anything not on the list is refused. */
-import { CHECKS, HAZARD_ANSWERS, HAZARD_ITEMS } from "../../core/safety";
+import { CHECKS, HAZARD_ANSWERS, HAZARD_ITEMS, POWER_QUESTION, type PowerAnswer } from "../../core/safety";
 import { CAUSE_IDS, CHECK_IDS, MAX_CLOCK_SPEED, SLOT_NUMBERS, type CauseId, type CheckId, type SlotNumber } from "../../core/types";
 import { MAX_TEXT_LENGTH, type EngineCommand } from "../engine";
 
@@ -85,6 +85,12 @@ const READERS: Readonly<Record<ApiCommand["type"], (fields: Fields) => ApiComman
     type: "answer_hazard_question",
     caseId: caseId(f),
     answer: f.oneOf<string>("answer", [...HAZARD_ANSWERS, ...HAZARD_ITEMS].map((each) => each.id)),
+    questionId: questionId(f),
+  }),
+  answer_power_question: (f) => ({
+    type: "answer_power_question",
+    caseId: caseId(f),
+    answer: f.oneOf<PowerAnswer>("answer", POWER_QUESTION.answers.map((each) => each.id)),
     questionId: questionId(f),
   }),
   say_fixed: (f) => ({ type: "say_fixed", caseId: caseId(f) }),

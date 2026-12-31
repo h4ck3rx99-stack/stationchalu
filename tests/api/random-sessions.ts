@@ -56,6 +56,7 @@ function usefulCommand(state: AppState): Record<string, unknown> | null {
     const slot = view.checklist?.actions.find((each) => each.slot !== null && each.action !== "make_safe")?.slot;
     if (slot !== undefined) return { type: "place_battery", slot };
   }
+  if (view.power?.question) return { type: "answer_power_question", answer: state.physical.neighboursHavePower ? "yes" : "no", caseId: view.id };
   const [fault] = state.simulator.faults;
   if (job?.status === "on_site" || view.state === "WAITING_POWER") {
     return fault !== undefined ? { type: "repair", faultId: fault.faultId } : { type: job === undefined ? "say_fixed" : "sign_off", caseId: view.id };

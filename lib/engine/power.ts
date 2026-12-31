@@ -1,0 +1,220 @@
+/**
+ * Waiting for an answer that nothing else can replace. A power cut often takes
+ * the router down too, so silence proves nothing: the partner is asked whether
+ * the power is back. The same holds for a check after "Yes" while the station
+ * stays silent. Only when nobody answers does a technician go and look.
+ */
+import type { CaseView } from "../../core/case";
+import type { PowerAnswer } from "../../core/safety";
+import { areaIsDark, pendingCheck, powerBack, stateChanges, stationPaused } from "./diagnosis";
+import type { LogEvent, NewLogEvent, PowerQuestionAskedEvent, PowerQuestionClosedEvent } from "./events";
+import type { World } from "./world";
+
+/** After this long without readings the partner is asked, and asked again after each "No". Simulated time. */
+export const ASK_AFTER_SILENCE_MS = 10 * 60_000;
+/**
+ * Our assumption: time enough to hear the phone, look outside and answer. Real
+ * time, so that a fast clock does not shorten it.
+ */
+export const POWER_ANSWER_REAL_MS = 60_000;
+/** Our assumption: how long a station needs to come back once it has power. Simulated time. */
+export const STATION_START_MS = 2 * 60_000;
+/** This many messages in a row without an answer, and a technician goes. */
+const MAX_UNANSWERED = 2;
+/** Taps closer together than this are written down once, so that they cannot fill the log. */
+const SEEN_EVERY_MS = 10_000;
+
+export interface OpenQuestion {
+  readonly asked: PowerQuestionAskedEvent;
+  /** Later than when it was asked if the partner did something meanwhile. */
+  readonly deadlineServerTime: number;
+}
+
+interface PowerTalk {
+  /** The question that waits for its answer, or null. */
+  readonly open: OpenQuestion | null;
+  /** What became of the earlier ones in this wait, oldest first. */
+  readonly closed: readonly PowerQuestionClosedEvent[];
+  /** The partner's last answer, with the reason why it was asked. */
+  readonly last: { readonly answer: PowerQuestionClosedEvent; readonly why: PowerQuestionAskedEvent["why"] } | null;
+  /** When the messages in a row stayed without an answer, up to now. */
+  readonly unanswered: readonly number[];
+}
+
+const NO_TALK: PowerTalk = { open: null, closed: [], last: null, unanswered: [] };
+
+function eventsSince(world: World, view: CaseView, seq: number): LogEvent[] {
+  return world.events.filter((event) => event.seq > seq && "caseId" in event && event.caseId === view.caseId);
+}
+
+/** Everything asked since the present wait for power began. */
+function talk(world: World, view: CaseView): PowerTalk {
+  const began = stateChanges(view).findLast((change) => change.to === "WAITING_POWER")?.seq;
+  if (view.state !== "WAITING_POWER" || began === undefined) return NO_TALK;
+  return world.once(`power ${view.caseId}`, () => {
+    let open: OpenQuestion | null = null;
+    let last: PowerTalk["last"] = null;
+    let unanswered: number[] = [];
+    const closed: PowerQuestionClosedEvent[] = [];
+    for (const event of eventsSince(world, view, began)) {
+      if (event.type === "power_question_asked") open = { asked: event, deadlineServerTime: event.deadlineServerTime };
+      if (event.type === "partner_seen") {
+        unanswered = [];
+        if (open !== null) open = { ...open, deadlineServerTime: event.deadlineServerTime };
+      }
+      if (event.type === "power_question_closed") {
+        closed.push(event);
+        if (event.actor === "partner") last = { answer: event, why: open?.asked.why ?? "silent" };
+        unanswered = event.outcome === "unanswered" && open?.asked.why === "silent" ? [...unanswered, event.simTime] : [];
+        open = null;
+      }
+    }
+    return { open, closed, last, unanswered };
+  });
+}
+
+export function openPowerQuestion(world: World, view: CaseView): OpenQuestion | null {
+  return talk(world, view).open;
+}
+
+/** The partner's last word is that the power is back, and no reading since has said otherwise. */
+export async function saidPowerIsBack(world: World, view: CaseView): Promise<boolean> {
+  const { last } = talk(world, view);
+  if (last?.answer.outcome !== "yes") return false;
+  // Asked in spite of readings that show no supply, so more of the same says nothing new.
+  return last.why === "unconfirmed" || ((await world.reading()).lastSeen ?? -Infinity) <= last.answer.simTime;
+}
+
+export function closeQuestion(
+  world: World,
+  view: CaseView,
+  outcome: PowerAnswer | "unanswered" | "withdrawn",
+  text: string | null = null,
+): NewLogEvent {
+  const answered = outcome !== "unanswered" && outcome !== "withdrawn";
+  return {
+    type: "power_question_closed", simTime: world.now, sessionId: world.sessionId,
+    actor: answered ? "partner" : "system", caseId: view.caseId, outcome, text,
+  };
+}
+
+export type PowerStep =
+  | { readonly type: "wait" }
+  | { readonly type: "log"; readonly event: NewLogEvent }
+  /** The partner says that the power is back, but the station is not. */
+  | { readonly type: "diagnose"; readonly silent: boolean }
+  /** Nobody answers. */
+  | { readonly type: "send" };
+
+const WAIT: PowerStep = { type: "wait" };
+
+/** What a case in WAITING_POWER needs now. `paused`: there may be a danger at the station, which comes first. */
+export async function powerStep(world: World, view: CaseView, paused: boolean): Promise<PowerStep> {
+  const { open, closed, last, unanswered } = talk(world, view);
+  const { lastSeen, supplyPresent } = await world.reading();
+  const heard = lastSeen ?? -Infinity;
+  const log = (event: NewLogEvent): PowerStep => ({ type: "log", event });
+  if (open !== null) {
+    // New readings decide by themselves, whatever they show.
+    const decided = open.asked.why === "unconfirmed" ? supplyPresent === true : heard > open.asked.simTime;
+    if (paused || decided) return log(closeQuestion(world, view, "withdrawn"));
+    return world.serverNow < open.deadlineServerTime ? WAIT : log(closeQuestion(world, view, "unanswered"));
+  }
+  if (paused) return WAIT;
+
+  if (await saidPowerIsBack(world, view)) {
+    const said = last?.answer.simTime ?? world.now;
+    return world.now - said >= STATION_START_MS ? { type: "diagnose", silent: supplyPresent === null } : WAIT;
+  }
+  const inSilence = unanswered.filter((time) => time >= heard).length;
+  if (inSilence >= MAX_UNANSWERED) return { type: "send" };
+
+  const ask = (why: PowerQuestionAskedEvent["why"]): PowerStep =>
+    log({
+      type: "power_question_asked", simTime: world.now, sessionId: world.sessionId, actor: "system",
+      caseId: view.caseId, deadlineServerTime: world.serverNow + POWER_ANSWER_REAL_MS, why,
+    });
+  const began = stateChanges(view).at(-1)?.simTime ?? world.now;
+  const answers = closed.filter((each) => each.actor === "partner");
+  const quietSince = Math.max(heard, began, ...answers.map((each) => each.simTime));
+  // The second message follows the first at once: the partner has had the whole window already.
+  if (supplyPresent === null && inSilence > 0) return ask("silent");
+  if (world.now - quietSince >= ASK_AFTER_SILENCE_MS) return ask("silent");
+
+  // The readings cannot tell an area power cut from a trip at this station. If
+  // nobody has said that the area is dark, it is asked, but nobody is sent for it.
+  const lastAsked = Math.max(began, ...closed.map((each) => each.simTime));
+  if (supplyPresent !== false || world.now - lastAsked < ASK_AFTER_SILENCE_MS) return WAIT;
+  if (answers.some((each) => each.outcome === "no") || (await areaIsDark(world, view))) return WAIT;
+  return ask("unconfirmed");
+}
+
+interface CheckTalk {
+  readonly message: number;
+  readonly deadlineServerTime: number;
+}
+
+/** The messages about the check that is open now, in the present silence. Null if there are none. */
+function checkTalk(world: World, view: CaseView, heard: number): CheckTalk | null {
+  const asked = view.timeline.findLast(({ event, accepted }) => accepted && event.type === "check_requested")?.event.seq ?? 0;
+  let found: CheckTalk | null = null;
+  for (const event of eventsSince(world, view, asked)) {
+    if (event.simTime < heard) continue;
+    if (event.type === "check_message") found = { message: event.message, deadlineServerTime: event.deadlineServerTime };
+    if (event.type === "partner_seen" && found !== null) found = { message: 1, deadlineServerTime: event.deadlineServerTime };
+  }
+  return found;
+}
+
+/** An unanswered check that nothing but its answer can move on: the power is said to be back, and no reading comes. */
+async function checkInSilence(world: World, view: CaseView): Promise<{ readonly talk: CheckTalk | null } | null> {
+  if (pendingCheck(view) === null || view.hazardStatus === "asking") return null;
+  const back = powerBack(world, view);
+  if (back === null) return null;
+  const heard = (await world.reading()).lastSeen ?? -Infinity;
+  if (heard > back.simTime && world.now - heard < ASK_AFTER_SILENCE_MS) return null;
+  return { talk: checkTalk(world, view, heard) };
+}
+
+/** The rule of two messages for such a check. */
+export async function checkStep(world: World, view: CaseView): Promise<PowerStep> {
+  const open = await checkInSilence(world, view);
+  if (open === null || (open.talk !== null && world.serverNow < open.talk.deadlineServerTime)) return WAIT;
+  if (open.talk !== null && open.talk.message >= MAX_UNANSWERED) return { type: "send" };
+  return {
+    type: "log",
+    event: {
+      type: "check_message", simTime: world.now, sessionId: world.sessionId, actor: "system", caseId: view.caseId,
+      message: open.talk === null ? 1 : 2, deadlineServerTime: world.serverNow + POWER_ANSWER_REAL_MS,
+    },
+  };
+}
+
+/** Server time at which this case stops waiting for the partner, or null if it does not wait like that. */
+export function replyDeadline(world: World, view: CaseView): number | null {
+  const open = openPowerQuestion(world, view);
+  if (open !== null) return open.deadlineServerTime;
+  return pendingCheck(view) === null ? null : (checkTalk(world, view, -Infinity)?.deadlineServerTime ?? null);
+}
+
+/** What only somebody with the phone does, whether or not it is accepted. */
+const BY_THE_PARTNER: ReadonlySet<string> = new Set([
+  "report", "answer_check", "answer_hazard_question", "answer_power_question", "say_fixed", "request_technician", "place_battery",
+]);
+
+/** Any message or tap shows that the partner is there: the count starts again, and what is open stays open. */
+export async function partnerSeen(world: World, commandType: string): Promise<void> {
+  if (!BY_THE_PARTNER.has(commandType) || stationPaused(world)) return;
+  for (const view of world.openCases) {
+    const power = talk(world, view);
+    const check = (await checkInSilence(world, view))?.talk ?? null;
+    const deadline = power.open?.deadlineServerTime ?? check?.deadlineServerTime;
+    if (deadline === undefined) continue;
+    const counted = power.unanswered.length > 0 || (check?.message ?? 1) > 1;
+    const renewed = world.serverNow + POWER_ANSWER_REAL_MS;
+    if (!counted && renewed - deadline < SEEN_EVERY_MS) continue;
+    world.append([
+      { type: "partner_seen", simTime: world.now, sessionId: world.sessionId, actor: "partner", caseId: view.caseId, deadlineServerTime: renewed },
+    ]);
+  }
+}

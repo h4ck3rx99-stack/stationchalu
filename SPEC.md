@@ -104,7 +104,7 @@ Opening a charger or battery. Touching wiring. Resetting a breaker. Bypassing a 
 
 ### Hazard path
 Trigger on fire, electric shock, smoke, burning smell, sparks, swelling, leaking, water, battery temperature over the limit, or charger temperature over its own critical limit (set well above the C5 overheating range), from **either** the report or the readings.
-Then: stop all checks at once, tell the partner to move people away and not touch anything, show emergency number 112, block the station, send an urgent technician, and reroute drivers. A hazard case also needs technician sign-off before the gate can run.
+Then: stop all checks at once, tell the partner to move people away and not touch anything, show emergency number 112, say "We are arranging a technician. Stay away until you are told it is safe." / "हम तकनीशियन का इंतज़ाम कर रहे हैं। जब तक आपको सुरक्षित न बताया जाए, दूर रहें।", block the station, send an urgent technician, and reroute drivers. A hazard case also needs technician sign-off before the gate can run.
 
 Hazard words are matched by code, in Hindi, Hinglish and English, before any LLM call.
 - **Clear report:** go straight to the hazard path.
@@ -157,7 +157,18 @@ If it fails: say which condition failed, lower the belief in the last cause, and
 
 ### Case states
 `REPORTED → DIAGNOSING → PARTNER_FIX | WAITING_POWER | TECHNICIAN → VERIFYING → CLOSED`
-`PARTNER_FIX → TECHNICIAN` and `WAITING_POWER → TECHNICIAN` when the partner asks for one or the case needs one; a wait for power needs one after 10 silent simulated minutes, as nobody would see the power return. `VERIFYING → TECHNICIAN` when the partner asks for one, or when there have been no readings for 10 simulated minutes while something is left to do; this blames no cause, ends the running check, and the next check starts from the beginning. The system may start verification by itself, with its own reason in the log, when fresh readings show no fault on any slot to verify; a case that ever had a hazard needs technician sign-off first. Only the gate closes.
+`PARTNER_FIX → TECHNICIAN` and `WAITING_POWER → TECHNICIAN` when the partner asks for one or the case needs one; a wait for power needs one only when nobody answers (below). `WAITING_POWER → DIAGNOSING` when the partner says the power is back but the station stays silent or without supply. `PARTNER_FIX → WAITING_POWER` and `VERIFYING → WAITING_POWER` when the power goes meanwhile. `VERIFYING → TECHNICIAN` when the partner asks for one, or when there have been no readings for 10 simulated minutes while something is left to do; this blames no cause, ends the running check, and the next check starts from the beginning. The system may start verification by itself, with its own reason in the log, when fresh readings show no fault on any slot to verify; a case that ever had a hazard needs technician sign-off first. Only the gate closes.
+
+**A wait for power without readings.** A power cut often takes the router down too, so silence alone never sends a technician. After 10 silent simulated minutes the partner is asked: "Is the power back?" / "क्या बिजली वापस आ गई है?" with **Yes**, **No** and **Not sure** (treated like No).
+- **No:** keep waiting, and ask again after another 10 silent minutes.
+- **Yes:** give the station 2 simulated minutes to come back. If it is still silent, continue diagnosis in a new round, with the answer as evidence that the area has power. Answers from before it describe the power cut and no longer count.
+- **No answer:** each message stays open for 60 real seconds at any clock speed. The second follows the first at once; after two in a row a technician is sent. Any answer starts the count again.
+- Any message or tap from the partner shows that they are there: the open question stays, with its whole time, and the count starts again. A plain typed yes or no in Hindi, Hinglish or English is the answer, matched by code; anything unclear is not.
+- After a Yes, a check that stays unanswered while the station is still silent follows the same rule of two messages.
+- New readings at any time decide instead, and the question goes away. A danger comes first: it takes the question away, and that does not count as no answer.
+
+**A power cut that starts while something is open.** If the supply is gone and C1 is at least 50% likely, an open check, swap, partner fix or verification ends and the case waits for power. Nothing is blamed and nobody is sent. Answers from before the power went do not count while it is gone. The readings cannot tell C1 from C2, so if nobody has said that the area is dark, the partner is asked "Is the power back?" every 10 minutes: **Yes** means the fault is at the station, **No** ends the asking, and no answer sends nobody.
+
 `HAZARD` is reachable from every open state. `HAZARD → VERIFYING` only after technician sign-off, which is refused while a slot is still over a hazard limit and not cooling. `VERIFYING` can return to `DIAGNOSING`. `CLOSED` can only become `REOPENED`, and `REOPENED → DIAGNOSING`.
 
 ## 6. Screens

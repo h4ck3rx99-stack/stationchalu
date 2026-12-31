@@ -22,6 +22,7 @@ export type PhoneScreen =
   | "check"
   | "fix"
   | "please_wait"
+  | "power_question"
   | "waiting_power"
   | "technician"
   | "verifying"
@@ -38,13 +39,13 @@ export function phoneScreen(view: CaseStateView | null): PhoneScreen {
   if (view.currentCheck !== null) return "check";
   if (view.partnerFix !== null) return "fix";
   if (view.state === "TECHNICIAN") return "technician";
-  if (view.state === "WAITING_POWER") return "waiting_power";
+  if (view.state === "WAITING_POWER") return view.power?.question ? "power_question" : "waiting_power";
   return "please_wait";
 }
 
 /** The one thing the phone is about now. A notice from an earlier moment no longer applies. */
 export function momentKey(view: CaseStateView | null): string {
-  return [view?.id, phoneScreen(view), view?.round, view?.checksThisCase, view?.checksDone.length, view?.jobCardId].join(" ");
+  return [view?.id, phoneScreen(view), view?.round, view?.checksThisCase, view?.checksDone.length, view?.jobCardId, view?.power?.question?.questionId].join(" ");
 }
 
 /**
@@ -109,6 +110,11 @@ export function answerDanger(view: CaseStateView, answer: string): Command {
   return { type: "answer_hazard_question", caseId: view.id, questionId: view.hazard.questionId, answer };
 }
 
+/** The answer to "Is the power back?" on the screen. */
+export function answerPower(view: CaseStateView, answer: string): Command {
+  return { type: "answer_power_question", caseId: view.id, questionId: view.power?.question?.questionId ?? null, answer };
+}
+
 /** Changes when a new danger begins, so that the phone comes to the front once for each. */
 export function dangerKey(view: CaseStateView | null): string | null {
   const screen = phoneScreen(view);
@@ -155,6 +161,15 @@ export function handsTask(state: AppState, view: CaseStateView): HandsTask | nul
       sees: null,
       command: slot === null ? null : { type: "place_battery", slot, battery: "partly_charged" },
       slot,
+    };
+  }
+
+  if (view.power?.question) {
+    return {
+      key: `${view.id} power ${view.power.question.questionId}`,
+      title: "See whether the power is back",
+      sees: state.physical.neighboursHavePower ? "The lights in the area are on." : "The whole area is still dark.",
+      command: null, slot: null,
     };
   }
 
