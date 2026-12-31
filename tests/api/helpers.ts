@@ -225,6 +225,24 @@ export async function powerCut(speed: number, silent = true): Promise<Browser> {
   return b;
 }
 
+/** Time passes while the partner looks outside and answers every question about the power truthfully. */
+export async function answerAboutPower(b: Browser, simMinutes: number): Promise<{ state: AppState; asked: string[] }> {
+  let state = await b.state();
+  const asked: string[] = [];
+  for (let passed = 0; passed < simMinutes; passed += 0.5) {
+    later((MINUTE / 2) / state.clock.speed);
+    state = await b.state();
+    for (const view of state.cases) {
+      const question = view.power?.question;
+      if (!question) continue;
+      asked.push(question.about);
+      const answer = state.physical.neighboursHavePower ? "yes" : "no";
+      state = await b.do({ type: "answer_power_question", caseId: view.id, questionId: question.questionId, answer });
+    }
+  }
+  return { state, asked };
+}
+
 /** Nobody does anything for this many simulated minutes. The screens keep polling. */
 export async function leaveAlone(browser: Browser, simMinutes = 60): Promise<AppState> {
   let state = await browser.state();

@@ -110,7 +110,7 @@ export function answerDanger(view: CaseStateView, answer: string): Command {
   return { type: "answer_hazard_question", caseId: view.id, questionId: view.hazard.questionId, answer };
 }
 
-/** The answer to "Is the power back?" on the screen. */
+/** The answer to the question about the power on the screen. */
 export function answerPower(view: CaseStateView, answer: string): Command {
   return { type: "answer_power_question", caseId: view.id, questionId: view.power?.question?.questionId ?? null, answer };
 }
@@ -164,6 +164,14 @@ export function handsTask(state: AppState, view: CaseStateView): HandsTask | nul
     };
   }
 
+  if (view.power?.question?.about === "neighbours") {
+    return {
+      key: `${view.id} power ${view.power.question.questionId}`,
+      title: "Look at the shops nearby",
+      sees: state.physical.neighboursHavePower ? "Their lights are on." : "They are dark too.",
+      command: null, slot: null,
+    };
+  }
   if (view.power?.question) {
     return {
       key: `${view.id} power ${view.power.question.questionId}`,

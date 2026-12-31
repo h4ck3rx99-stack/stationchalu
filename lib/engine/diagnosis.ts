@@ -218,13 +218,20 @@ async function currentAnswers(world: World, view: CaseView): Promise<AnswerObser
   return kept;
 }
 
-/** Someone has seen that the area is dark, since the supply went. */
-export async function areaIsDark(world: World, view: CaseView): Promise<boolean> {
+/** What the partner said in a check about power at the neighbours, since the supply went. Oldest first. */
+export async function saidOfNeighbours(world: World, view: CaseView): Promise<readonly AnswerObservation[]> {
   const began = stateChanges(view).at(-1)?.simTime ?? world.now;
+  const said: AnswerObservation[] = [];
   for (const each of answers(world, view)) {
-    if (each.checkId === "check_neighbour_power" && each.answer === "no" && !(await hadPower(world, each.observedAtSimTime, began))) return true;
+    if (each.checkId === "check_neighbour_power" && !(await hadPower(world, each.observedAtSimTime, began))) said.push(each);
   }
-  return false;
+  return said;
+}
+
+/** The station had supply when this verification began, and has none now. */
+export async function supplyWentInCheck(world: World, view: CaseView): Promise<boolean> {
+  if (view.verifyingSince === null || (await world.reading()).supplyPresent !== false) return false;
+  return (await world.readingAt(view.verifyingSince)).supplyPresent === true;
 }
 
 /**
@@ -419,7 +426,14 @@ function partnerFixFailed(view: CaseView): boolean {
   const failedAt = changes.findLastIndex(
     (change) => change.from === "VERIFYING" && change.to === "DIAGNOSING" && !change.reason?.startsWith(CANNOT_VERIFY),
   );
-  return failedAt > 0 && changes[failedAt].seq > episodeStart(view) && changes[failedAt - 1].from === "PARTNER_FIX";
+  if (failedAt < 1 || changes[failedAt].seq <= episodeStart(view)) return false;
+  // Look past every power cut in between, to who made the fix.
+  let began = failedAt - 1;
+  while (began > 0 && changes[began].from === "WAITING_POWER" && changes[began - 1].from === "VERIFYING") began -= 2;
+  if (began < 0) return false;
+  if (changes[began].from !== "WAITING_POWER") return changes[began].from === "PARTNER_FIX";
+  // The cut came before the partner said that it is done. A cause is named only if the fix was in place.
+  return began > 0 && changes[began - 1].from === "PARTNER_FIX" && ![null, "C1"].includes(causeFromReason(changes[began].reason));
 }
 
 export type NextStep =

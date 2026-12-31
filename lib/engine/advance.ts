@@ -19,7 +19,7 @@ import {
 } from "../../core/types";
 import { closeCase, evaluateGate, type GateAction, type GateFailure, type GateReport } from "../../core/verify";
 import { isCoolingAfterSignOff, lastKnownIfSilent } from "./cooling";
-import { asksForTechnician, clearPowerCut, fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
+import { asksForTechnician, clearPowerCut, fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, supplyWentInCheck, suspectBattery } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
 import { checkStep, openPowerQuestion, powerStep, replyDeadline } from "./power";
 import { traffic, trafficEvents } from "./rerouting";
@@ -42,8 +42,6 @@ const NORMAL_FOR_MS = 30_000;
 const SILENT_FOR_MS = 10 * 60_000;
 /** Far more than any real chain of events. Reaching it means a rule repeats itself. */
 const MAX_STEPS = 60;
-
-const NO_ANSWER_TO_CHECK = "no readings, and no answer to 2 messages about the check.";
 
 /** For the log: nobody new is called, the one who is here goes on, so that a sign-off is possible. */
 const TAKES_OVER = "the technician is already here and takes over.";
@@ -212,16 +210,6 @@ const NO_READINGS: CommandBody = {
   reason: "No readings for 10 minutes, and the partner cannot go on.",
 };
 
-const NOBODY_ANSWERS: CommandBody = {
-  type: "send_technician",
-  reason: "No readings, and no answer to 2 messages about the power.",
-};
-
-const stillDown = (silent: boolean): CommandBody => ({
-  type: "resume_diagnosis",
-  reason: `The partner says the power is back, but the station still ${silent ? "sends no readings" : "has no supply"}.`,
-});
-
 /** The partner asked during the check that is running now, but it could not end then. */
 function askedDuringCheck(view: CaseView): boolean {
   const began = stateChanges(view).findLast((change) => change.to === "VERIFYING")?.seq ?? Infinity;
@@ -256,12 +244,12 @@ async function looksNormalAgain(world: World, view: CaseView): Promise<boolean> 
   return !looksNormal(await world.before(called.seq).reading(), view.plan.slots);
 }
 
-/** Silence during a wait for power: ask the partner, and never send a technician for the silence alone. */
+/** A wait for power: ask the partner, and never send a technician for the silence alone. */
 async function followPower(world: World, view: CaseView, paused: boolean): Promise<boolean> {
   const step = await powerStep(world, view, paused);
   if (step.type === "wait") return false;
   if (step.type === "log") world.append([step.event]);
-  else return run(world, view, step.type === "send" ? NOBODY_ANSWERS : stillDown(step.silent)).ok;
+  else return run(world, view, { type: step.type === "send" ? "send_technician" : "resume_diagnosis", reason: step.reason }).ok;
   return true;
 }
 
@@ -295,7 +283,7 @@ const caseSteps: Rule = async (world) => {
           }
           if (waiting.type !== "send") break;
           const causeId = (await ranking(world, view))[0]?.causeId ?? null;
-          if (run(world, view, { type: "act", causeId, route: "TECHNICIAN" }, NO_ANSWER_TO_CHECK).ok) return true;
+          if (run(world, view, { type: "act", causeId, route: "TECHNICIAN" }, waiting.reason).ok) return true;
           break;
         }
         const body: CommandBody =
@@ -333,7 +321,9 @@ const caseSteps: Rule = async (world) => {
       case "VERIFYING": {
         // A request from before this check was for the visit that led to it.
         if (!paused && askedDuringCheck(view)) return run(world, view, ASKED_FOR).ok;
-        if (!paused && (await clearPowerCut(world, view)) && run(world, view, { type: "power_lost" }).ok) return true;
+        // Without supply no slot can charge, so a failure now would say nothing about the fix.
+        const cut = !paused && ((await clearPowerCut(world, view)) || (await supplyWentInCheck(world, view)));
+        if (cut && run(world, view, { type: "power_lost" }).ok) return true;
         const { result, actions } = await lookAtGate(world, view);
         if (result?.ok && result.events.length > 0) {
           world.append(result.events);

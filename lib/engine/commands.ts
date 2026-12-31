@@ -24,7 +24,7 @@ import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
 import { slotInText } from "./words";
 import { actionReason, factsOnly, failureReason, type Reason } from "./reasons";
 import { activeJob } from "./jobs";
-import { closeQuestion, openPowerQuestion } from "./power";
+import { closeQuestion, openPowerQuestion, topic } from "./power";
 import { HOME_STATION_ID } from "./scenario";
 import { notice } from "./sensors";
 import type { World } from "./world";
@@ -45,7 +45,7 @@ export type EngineCommand =
     }
   /** `answer` is yes, not_sure, no, or the id of an item in the list, which means yes. */
   | { readonly type: "answer_hazard_question"; readonly caseId: string | null; readonly answer: string; readonly questionId: string | null }
-  /** Whether the power is back, asked while the station sends no readings. */
+  /** Whether the power is back, or whether the neighbours have power: whichever is open. */
   | { readonly type: "answer_power_question"; readonly caseId: string | null; readonly answer: PowerAnswer; readonly questionId: string | null }
   | { readonly type: "say_fixed"; readonly caseId: string | null }
   | { readonly type: "request_technician"; readonly caseId: string | null }
@@ -264,7 +264,12 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   const view = pickCase(world, caseId, (each) => beingFixed.includes(each.state) || each.state === "VERIFYING");
   if (view === undefined) return noCase;
   // The tap says that somebody is there. It does not say whether the power is back.
-  if (openPowerQuestion(world, view) !== null) return refuse("power_question_open", "First tell us: is the power back?");
+  const open = openPowerQuestion(world, view);
+  if (open !== null) {
+    return topic(open) === "power"
+      ? refuse("power_question_open", "First tell us: is the power back?")
+      : refuse("neighbour_question_open", "First tell us: do the neighbouring shops have power?");
+  }
   const paused = stationPaused(world);
   const ownHazard = view.hazardStatus === "active" || view.hazardStatus === "asking";
   if (paused && !ownHazard && view.state !== "VERIFYING") {

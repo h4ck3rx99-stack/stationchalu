@@ -200,7 +200,7 @@ function view(id: string, entry: Remembered, basicMode: boolean, storage: Storag
   const at = Math.max(tickOf(simNow(entry.events, serverNow)), entry.events.at(-1)?.simTime ?? 0);
   const who = createHash("sha256").update(id).digest("hex").slice(0, 12);
   return {
-    etag: `"5-${who}-${lastSeq(entry.events)}-${at}-${basicMode ? "b" : "l"}${storage[0]}"`,
+    etag: `"7-${who}-${lastSeq(entry.events)}-${at}-${basicMode ? "b" : "l"}${storage[0]}"`,
     state: () =>
       buildState(new World(id, entry.events, at, serverNow, entry.memory), { basicMode, storage, maxEvents: MAX_EVENTS_PER_SESSION, reservedEvents: RESERVED_EVENTS }),
   };
