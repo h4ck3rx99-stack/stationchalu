@@ -44,6 +44,8 @@ const COMMANDS: Record<CommandType, CommandBody> = {
   assign_technician: { type: "assign_technician", technicianId: "tech-1", jobCardId: "job-2" },
   partner_says_fixed: { type: "partner_says_fixed", slot: 3, note: null },
   power_returned: { type: "power_returned" },
+  power_lost: { type: "power_lost" },
+  resume_diagnosis: { type: "resume_diagnosis", reason: "The power is back, but the station is still silent." },
   send_technician: { type: "send_technician", reason: "The fix is not safe to try." },
   start_verification: { type: "start_verification", reason: "Readings look normal again." },
   technician_sign_off: { type: "technician_sign_off", technicianId: "tech-1", note: null },
@@ -59,11 +61,11 @@ const COMMAND_TYPES = Object.keys(COMMANDS) as CommandType[];
 /** The state after each accepted command. Every pair not listed must be refused. */
 const EXPECTED: Record<CaseState, Partial<Record<CommandType, CaseState>>> = {
   REPORTED: { start_diagnosis: "DIAGNOSING", request_technician: "REPORTED", report_hazard: "HAZARD", ask_hazard_question: "REPORTED" },
-  DIAGNOSING: { request_check: "DIAGNOSING", act: "TECHNICIAN", request_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "DIAGNOSING" },
-  PARTNER_FIX: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "PARTNER_FIX" },
-  WAITING_POWER: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", power_returned: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "WAITING_POWER" },
+  DIAGNOSING: { request_check: "DIAGNOSING", act: "TECHNICIAN", power_lost: "WAITING_POWER", request_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "DIAGNOSING" },
+  PARTNER_FIX: { power_lost: "WAITING_POWER", request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "PARTNER_FIX" },
+  WAITING_POWER: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", start_verification: "VERIFYING", partner_says_fixed: "VERIFYING", power_returned: "VERIFYING", resume_diagnosis: "DIAGNOSING", report_hazard: "HAZARD", ask_hazard_question: "WAITING_POWER" },
   TECHNICIAN: { start_verification: "VERIFYING", request_technician: "TECHNICIAN", assign_technician: "TECHNICIAN", partner_says_fixed: "VERIFYING", technician_sign_off: "VERIFYING", report_hazard: "HAZARD", ask_hazard_question: "TECHNICIAN" },
-  VERIFYING: { request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "VERIFYING", run_gate: "VERIFYING" },
+  VERIFYING: { power_lost: "WAITING_POWER", request_technician: "TECHNICIAN", send_technician: "TECHNICIAN", report_hazard: "HAZARD", ask_hazard_question: "VERIFYING", run_gate: "VERIFYING" },
   HAZARD: { request_technician: "HAZARD", assign_technician: "HAZARD", technician_sign_off: "VERIFYING", report_hazard: "HAZARD" },
   CLOSED: { reopen: "REOPENED" },
   REOPENED: { start_diagnosis: "DIAGNOSING", request_technician: "REOPENED", report_hazard: "HAZARD", ask_hazard_question: "REOPENED" },
@@ -114,6 +116,29 @@ describe("checks", () => {
     askAndAnswer(s, "check_router_light");
     expect(ask(s, "look_slot_light")).toMatchObject({ ok: false, code: "check_limit" });
   });
+});
+
+it.each(["DIAGNOSING", "PARTNER_FIX", "VERIFYING"] as const)("power lost while %s: blames nothing, and the whole station has to prove itself", (state) => {
+  const s = inState(state);
+  s.do({ type: "power_lost" });
+  expect(s.view()).toMatchObject({ state: "WAITING_POWER", actingCause: "C1", failedFixes: [], round: 1, verifyingSince: null });
+  expect(s.view().plan.slots).toHaveLength(8);
+  s.do({ type: "power_returned" });
+  expect(s.view().state).toBe("VERIFYING");
+});
+
+it("never says that a power cut needs a technician", () => {
+  const s = inState("DIAGNOSING");
+  s.do({ type: "act", causeId: "C1", route: "TECHNICIAN" });
+  expect(JSON.stringify(s.events)).not.toMatch(/C1: a technician is needed/);
+});
+
+it("going back from a wait for power blames no cause and starts a new round", () => {
+  const s = inState("WAITING_POWER");
+  s.do(COMMANDS.resume_diagnosis);
+  expect(s.view()).toMatchObject({ state: "DIAGNOSING", round: 2, checksThisRound: 0, actingCause: null, failedFixes: [] });
+  // What had to be verified before still has to be.
+  expect(s.view().plan.slots).toHaveLength(8);
 });
 
 describe("hazards", () => {

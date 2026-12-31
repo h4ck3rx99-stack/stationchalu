@@ -6,7 +6,7 @@
 import { causeReason } from "../../core/case/rules";
 import { causeFromReason, reportFailure, transition, type CaseView, type Command, type TransitionResult } from "../../core/case";
 import { choose } from "../../core/dispatch/choose";
-import { physicalView } from "../../core/sim";
+import { physicalView, simTimeAt } from "../../core/sim";
 import { hazardFromReading } from "../../core/safety";
 import {
   SLOT_COUNT,
@@ -19,8 +19,9 @@ import {
 } from "../../core/types";
 import { closeCase, evaluateGate, type GateAction, type GateFailure, type GateReport } from "../../core/verify";
 import { isCoolingAfterSignOff, lastKnownIfSilent } from "./cooling";
-import { fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, suspectBattery } from "./diagnosis";
+import { asksForTechnician, clearPowerCut, fixCheck, ifAllowed, nextStep, ranking, stateChanges, stationPaused, supplyWentInCheck, suspectBattery } from "./diagnosis";
 import { activeJob, jobs, technicians } from "./jobs";
+import { checkStep, openPowerQuestion, powerStep, replyDeadline } from "./power";
 import { traffic, trafficEvents } from "./rerouting";
 import { HOME_STATION_ID, STATIONS } from "./scenario";
 import { notice, readAsEmpty } from "./sensors";
@@ -209,11 +210,6 @@ const NO_READINGS: CommandBody = {
   reason: "No readings for 10 minutes, and the partner cannot go on.",
 };
 
-const CANNOT_SEE_POWER: CommandBody = {
-  type: "send_technician",
-  reason: "No readings for 10 minutes, so nobody would see the power return.",
-};
-
 /** The partner asked during the check that is running now, but it could not end then. */
 function askedDuringCheck(view: CaseView): boolean {
   const began = stateChanges(view).findLast((change) => change.to === "VERIFYING")?.seq ?? Infinity;
@@ -248,11 +244,24 @@ async function looksNormalAgain(world: World, view: CaseView): Promise<boolean> 
   return !looksNormal(await world.before(called.seq).reading(), view.plan.slots);
 }
 
+/** A wait for power: ask the partner, and never send a technician for the silence alone. */
+async function followPower(world: World, view: CaseView, paused: boolean): Promise<boolean> {
+  const step = await powerStep(world, view, paused);
+  if (step.type === "wait") return false;
+  if (step.type === "log") world.append([step.event]);
+  else return run(world, view, { type: step.type === "send" ? "send_technician" : "resume_diagnosis", reason: step.reason }).ok;
+  return true;
+}
+
 /** Moves each case one step, if there is a step that needs nobody's input. */
 const caseSteps: Rule = async (world) => {
   const paused = stationPaused(world);
   for (const view of world.openCases) {
-    if (view.hazardStatus === "asking") continue;
+    if (view.hazardStatus === "asking") {
+      // The danger comes first, so an open question about the power goes away.
+      if (openPowerQuestion(world, view) !== null && (await followPower(world, view, true))) return true;
+      continue;
+    }
     switch (view.state) {
       case "REPORTED":
       case "REOPENED":
@@ -266,7 +275,17 @@ const caseSteps: Rule = async (world) => {
           break;
         }
         const step = await nextStep(world, view);
-        if (step.type === "wait") break;
+        if (step.type === "wait") {
+          const waiting = await checkStep(world, view);
+          if (waiting.type === "log") {
+            world.append([waiting.event]);
+            return true;
+          }
+          if (waiting.type !== "send") break;
+          const causeId = (await ranking(world, view))[0]?.causeId ?? null;
+          if (run(world, view, { type: "act", causeId, route: "TECHNICIAN" }, waiting.reason).ok) return true;
+          break;
+        }
         const body: CommandBody =
           step.type === "ask" ? { type: "request_check", checkId: step.checkId, repeat: step.again } : { ...step };
         if (run(world, view, body).ok) return true;
@@ -275,6 +294,8 @@ const caseSteps: Rule = async (world) => {
       case "PARTNER_FIX": {
         if (paused) break;
         if (view.technicianRequested) return run(world, view, ASKED_FOR).ok;
+        // The step cannot work without supply, and must not be blamed for that.
+        if ((await clearPowerCut(world, view)) && run(world, view, { type: "power_lost" }).ok) return true;
         const triedAt = batteryFixTriedAt(view);
         if (triedAt === null) {
           const fix = fixCheck(view.actingCause);
@@ -293,14 +314,16 @@ const caseSteps: Rule = async (world) => {
         if (run(world, view, { type: "start_verification", reason: "Readings look normal again." }).ok) return true;
         break;
       case "WAITING_POWER":
-        if (!paused && view.technicianRequested) return run(world, view, ASKED_FOR).ok;
+        if (!paused && asksForTechnician(view)) return run(world, view, ASKED_FOR).ok;
         if ((await world.reading()).supplyPresent === true && run(world, view, { type: "power_returned" }).ok) return true;
-        // Nobody would see the power return. A silent station is a fault of its own.
-        if (!paused && (await isSilent(world, view, [])) && run(world, view, CANNOT_SEE_POWER).ok) return true;
+        if (await followPower(world, view, paused)) return true;
         break;
       case "VERIFYING": {
         // A request from before this check was for the visit that led to it.
         if (!paused && askedDuringCheck(view)) return run(world, view, ASKED_FOR).ok;
+        // Without supply no slot can charge, so a failure now would say nothing about the fix.
+        const cut = !paused && ((await clearPowerCut(world, view)) || (await supplyWentInCheck(world, view)));
+        if (cut && run(world, view, { type: "power_lost" }).ok) return true;
         const { result, actions } = await lookAtGate(world, view);
         if (result?.ok && result.events.length > 0) {
           world.append(result.events);
@@ -392,6 +415,10 @@ export async function advance(world: World): Promise<void> {
 export function nextDeadline(world: World): SimTime {
   const times = [
     ...world.openCases.flatMap((view) => (view.hazardStatus === "asking" ? (view.hazardDeadline ?? []) : [])),
+    ...world.openCases.flatMap((view) => {
+      const deadline = replyDeadline(world, view);
+      return deadline === null ? [] : Math.ceil(simTimeAt(world.clock, deadline));
+    }),
     ...traffic(world).reservations.filter((each) => each.status === "held").map((each) => each.expiresAtSimTime),
   ];
   return Math.min(Infinity, ...times);

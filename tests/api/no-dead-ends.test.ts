@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CAUSE_IDS } from "../../core/types";
 import type { Db } from "../../lib/db";
 import type { AppState } from "../../lib/engine";
-import { Browser, MINUTE, honestAnswer, later, leaveAlone, startServer, stopServer, theCase, waitingFor } from "./helpers";
+import { Browser, MINUTE, SECOND, honestAnswer, later, leaveAlone, powerCut, startServer, stopServer, theCase, waitingFor } from "./helpers";
 
 let db: Db;
 beforeAll(async () => {
@@ -52,6 +52,30 @@ describe("LIVE: no open case waits for ever for nothing", () => {
       }
     }
   }, 30_000);
+
+  // The partner answers the first questions about the power like this, and then stops answering.
+  it.each([1, 10, 60])("a power cut without readings, whatever is answered about the power, at x%i", async (speed) => {
+    const answers = [[], ["no"], ["not_sure", "no"], ["yes"], ["no", "yes"]];
+    for (const back of ["nothing", "power", "station"]) {
+      for (const said of answers) {
+        later(2 * MINUTE);
+        const b = await powerCut(speed);
+        let state = await b.state();
+        for (const answer of said) {
+          for (let i = 0; i < 40 && !theCase(state).power?.question; i += 1) {
+            later((MINUTE / speed) + SECOND);
+            state = await b.state();
+          }
+          state = await b.do({ type: "answer_power_question", answer });
+        }
+        if (back !== "nothing") await b.do({ type: "repair", faultId: "fault-1" });
+        if (back === "station") await b.do({ type: "repair", faultId: "fault-2" });
+        // Two messages take 2 real minutes, which is 2 hours at x60.
+        const stuck = waitingFor(await leaveAlone(b, 60 + 4 * speed)).filter((each) => each.for === null);
+        expect(stuck, `x${speed}, ${back} came back, answers: ${said.join()}`).toEqual([]);
+      }
+    }
+  }, 60_000);
 
   it("during a check that waits for a battery, with contact lost", async () => {
     const b = new Browser();

@@ -37,12 +37,13 @@ import type { GateOutcome } from "../../core/verify";
 import { roadDistanceKm } from "../../core/geo";
 import { SWAP_MINUTES } from "../../core/reroute/assign";
 import { lookAtGate } from "./advance";
-import { failedFixes, fixCheck, followUp, ifAllowed, ifStillSafe, openDangerQuestion, openQuestion, pendingCheck, ranking, stateChanges, stationPaused } from "./diagnosis";
-import type { LogEvent } from "./events";
+import { failedFixes, fixCheck, followUp, ifAllowed, ifStillSafe, openDangerQuestion, openQuestion, pendingCheck, powerQuestionId, ranking, stateChanges, stationPaused } from "./diagnosis";
+import type { LogEvent, PowerTopic } from "./events";
 import { faultsInPlace, type FaultInPlace } from "./facts";
 import { actionsForPartner, technicianIsHere, withText, type ShownAction } from "./handling";
 import { cannotVerify, conditionStates, factsOnly, failureReason, resultReason, type ConditionState, type Reason } from "./reasons";
 import { activeJob, jobs, technicians } from "./jobs";
+import { openPowerQuestion, saidPowerIsBack, topic } from "./power";
 import { stations, traffic } from "./rerouting";
 import { HOME_STATION_ID } from "./scenario";
 import type { Storage } from "../db";
@@ -117,6 +118,19 @@ export interface CaseStateView {
   };
   /** True while a hazard somewhere at the station stops all checks. */
   readonly paused: boolean;
+  /** While the case waits for power, or null. */
+  readonly power: {
+    /** Set while the partner is asked. Send the id back with the answer. */
+    readonly question: {
+      /** Whether the power is back, or whether the neighbours have power. */
+      readonly about: PowerTopic;
+      readonly questionId: string | null;
+      /** Server time at which the message counts as not answered. */
+      readonly deadlineServerTime: number;
+    } | null;
+    /** `station`: the partner says that the power is back, so the station has a moment to start. */
+    readonly waitingFor: "power" | "station";
+  } | null;
   /** Most likely first. */
   readonly ranking: readonly CauseState[];
   /** The one thing the partner is asked now, or null. */
@@ -239,6 +253,29 @@ function describe(event: LogEvent): string {
       return `Technician ${event.technicianId} is on the way.`;
     case "technician_arrived":
       return "The technician arrived.";
+    case "power_question_asked":
+      return `${event.why === "unconfirmed" ? "No supply" : "No readings"}. Asked the partner whether ${event.about === "neighbours" ? "the neighbours have power" : "the power is back"}.`;
+    case "partner_seen":
+      return "The partner is there. The time to answer starts again.";
+    case "check_message":
+      return event.message === 1 ? "Waiting for the answer to the check." : "No answer to the check. Asked again.";
+    case "power_question_closed":
+      if (event.about === "neighbours") {
+        return {
+          yes: "The partner said the neighbours have power.",
+          no: "The partner said the neighbours have no power either.",
+          not_sure: "The partner was not sure whether the neighbours have power.",
+          unanswered: "No answer about the neighbours.",
+          withdrawn: "The question about the neighbours was taken back.",
+        }[event.outcome];
+      }
+      return {
+        yes: "The partner said the power is back.",
+        no: "The partner said the power is not back yet.",
+        not_sure: "The partner was not sure whether the power is back.",
+        unanswered: "No answer about the power.",
+        withdrawn: "The question about the power was taken back.",
+      }[event.outcome];
     case "swap_compared":
       return {
         confirmed: "The readings confirm this answer.",
@@ -304,6 +341,15 @@ function checksDone(view: CaseView): CheckRecord[] {
   );
 }
 
+async function powerState(world: World, view: CaseView, paused: boolean): Promise<CaseStateView["power"]> {
+  if (view.state !== "WAITING_POWER") return null;
+  const open = paused ? null : openPowerQuestion(world, view);
+  return {
+    question: open === null ? null : { about: topic(open), questionId: powerQuestionId(world, open.asked), deadlineServerTime: open.deadlineServerTime },
+    waitingFor: (await saidPowerIsBack(world, view)) ? "station" : "power",
+  };
+}
+
 async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
   const paused = stationPaused(world);
   const pending = pendingCheck(view);
@@ -337,6 +383,7 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
       questionId: openDangerQuestion(world, view),
     },
     paused,
+    power: await powerState(world, view, paused),
     ranking: explain(await ranking(world, view)),
     currentCheck,
     questionId: currentCheck === null && partnerFix === null ? null : openQuestion(world, view),

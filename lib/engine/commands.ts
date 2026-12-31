@@ -4,6 +4,8 @@ import {
   CHECKS,
   HAZARD_ITEMS,
   classifyReport,
+  readPowerAnswer,
+  type PowerAnswer,
   type HazardAnswer,
 } from "../../core/safety";
 import { physicalView } from "../../core/sim";
@@ -16,12 +18,13 @@ import {
 } from "../../core/types";
 import { failuresNow, lookAtGate, report, run } from "./advance";
 import { stillHot } from "./cooling";
-import { compareSwap, fixCheck, focusSlot, openDangerQuestion, openQuestion, pendingCheck, ranking, stationPaused, suspectBattery } from "./diagnosis";
+import { compareSwap, fixCheck, focusSlot, openDangerQuestion, openQuestion, pendingCheck, powerQuestionId, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { faultsInPlace } from "./facts";
 import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
 import { slotInText } from "./words";
 import { actionReason, factsOnly, failureReason, type Reason } from "./reasons";
 import { activeJob } from "./jobs";
+import { closeQuestion, openPowerQuestion, topic } from "./power";
 import { HOME_STATION_ID } from "./scenario";
 import { notice } from "./sensors";
 import type { World } from "./world";
@@ -42,6 +45,8 @@ export type EngineCommand =
     }
   /** `answer` is yes, not_sure, no, or the id of an item in the list, which means yes. */
   | { readonly type: "answer_hazard_question"; readonly caseId: string | null; readonly answer: string; readonly questionId: string | null }
+  /** Whether the power is back, or whether the neighbours have power: whichever is open. */
+  | { readonly type: "answer_power_question"; readonly caseId: string | null; readonly answer: PowerAnswer; readonly questionId: string | null }
   | { readonly type: "say_fixed"; readonly caseId: string | null }
   | { readonly type: "request_technician"; readonly caseId: string | null }
   | { readonly type: "technician_arrive"; readonly caseId: string | null }
@@ -107,6 +112,15 @@ function fromTransition(result: ReturnType<typeof run>): Outcome {
 async function reportProblem(world: World, command: Extract<EngineCommand, { type: "report" }>): Promise<Outcome> {
   const named = command.slot ?? slotInText(command.text);
   const { level } = classifyReport(command.text);
+  const asked = world.openCases.findLast((view) => openPowerQuestion(world, view) !== null);
+  if (asked !== undefined && named === null && level === "none") {
+    // A plain yes or no is the answer, and no new problem. Anything else is a report as always.
+    const answer = readPowerAnswer(command.text);
+    if (answer !== null) {
+      world.append([closeQuestion(world, asked, answer, command.text)]);
+      return { ...done, caseId: asked.caseId };
+    }
+  }
   let slots: readonly SlotNumber[] = named === null ? [] : [named];
   if (named === null && level !== "clear") {
     // No slot was named. If the sensors show exactly where the trouble is, the
@@ -211,6 +225,17 @@ function answerHazard(world: World, command: Extract<EngineCommand, { type: "ans
   return done;
 }
 
+/** Only what the partner says. What follows from it is decided in `advance`. */
+function answerPower(world: World, command: Extract<EngineCommand, { type: "answer_power_question" }>): Outcome {
+  const view = pickCase(world, command.caseId, (each) => openPowerQuestion(world, each) !== null);
+  if (view === undefined) return noCase;
+  const open = openPowerQuestion(world, view);
+  if (open === null) return refuse("power_question_over", "This question is not open any more. Please look again.");
+  if (command.questionId !== null && command.questionId !== powerQuestionId(world, open.asked)) return questionChanged;
+  world.append([closeQuestion(world, view, command.answer)]);
+  return { ...done, caseId: view.caseId };
+}
+
 /**
  * The first thing to say about a case that the gate has not closed yet: an open
  * hazard, then what is wrong at this very moment (the gate's own readings may
@@ -238,6 +263,13 @@ async function sayFixed(world: World, caseId: string | null): Promise<Outcome> {
   const beingFixed = ["PARTNER_FIX", "TECHNICIAN", "WAITING_POWER"];
   const view = pickCase(world, caseId, (each) => beingFixed.includes(each.state) || each.state === "VERIFYING");
   if (view === undefined) return noCase;
+  // The tap says that somebody is there. It does not say whether the power is back.
+  const open = openPowerQuestion(world, view);
+  if (open !== null) {
+    return topic(open) === "power"
+      ? refuse("power_question_open", "First tell us: is the power back?")
+      : refuse("neighbour_question_open", "First tell us: do the neighbouring shops have power?");
+  }
   const paused = stationPaused(world);
   const ownHazard = view.hazardStatus === "active" || view.hazardStatus === "asking";
   if (paused && !ownHazard && view.state !== "VERIFYING") {
@@ -424,6 +456,8 @@ async function applyCommand(world: World, command: EngineCommand): Promise<Outco
       return answerCheck(world, command);
     case "answer_hazard_question":
       return answerHazard(world, command);
+    case "answer_power_question":
+      return answerPower(world, command);
     case "say_fixed":
       return sayFixed(world, command.caseId);
     case "request_technician": {

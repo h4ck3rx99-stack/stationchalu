@@ -49,6 +49,16 @@ export type CommandBody =
   | { readonly type: "partner_says_fixed"; readonly slot: SlotNumber | null; readonly note: string | null }
   | { readonly type: "power_returned" }
   /**
+   * The power went while a check, a fix or a verification was under way. That
+   * ends it, and blames neither the fix nor any other cause.
+   */
+  | { readonly type: "power_lost" }
+  /**
+   * The power is said to be back, but the station is not: something else is
+   * wrong too. Blames no cause. A new round of checks starts.
+   */
+  | { readonly type: "resume_diagnosis"; readonly reason: string }
+  /**
    * The system sends a technician instead of waiting for the partner's fix, for
    * power, or in a check that nobody can move on. It ends that check and blames
    * no cause; the next one starts from the beginning.
@@ -123,6 +133,9 @@ const BEING_FIXED: readonly CaseState[] = ["PARTNER_FIX", "WAITING_POWER", "TECH
 /** States that a technician can be sent from, besides after a hazard. */
 const BEFORE_TECHNICIAN: readonly CaseState[] = ["DIAGNOSING", "PARTNER_FIX", "WAITING_POWER", "VERIFYING"];
 
+/** Work that a power cut interrupts. */
+const POWER_CAN_FAIL: readonly CaseState[] = ["DIAGNOSING", "PARTNER_FIX", "VERIFYING"];
+
 /** Commands that still work while the hazard question is open. */
 const DURING_QUESTION: readonly CommandType[] = [
   "report_hazard",
@@ -130,6 +143,29 @@ const DURING_QUESTION: readonly CommandType[] = [
   "hazard_timeout",
   "request_technician",
 ];
+
+/**
+ * The cause whose fix was being checked, or was in place, when the power went.
+ * Null if nothing had been tried. Without this, a repair that fails once the
+ * power is back would be blamed on the power cut.
+ */
+function interruptedFix(view: CaseView): CauseId | null {
+  if (view.state !== "WAITING_POWER") return null;
+  const lost = view.timeline.findLast(
+    ({ event, accepted }) => accepted && event.type === "case_state_changed" && event.to === "WAITING_POWER",
+  )?.event;
+  if (lost === undefined) return null;
+  const before = foldCase(view.events.filter((event) => event.seq < lost.seq), view.caseId);
+  if (before.state === "VERIFYING") return before.actingCause;
+  if (before.state !== "PARTNER_FIX") return null;
+  const began = before.timeline.findLast(({ event, accepted }) => accepted && event.type === "case_state_changed")?.event.seq ?? 0;
+  const touched = before.events.some(
+    (event) => event.seq > began && "slot" in event && event.slot !== null && before.affectedSlots.includes(event.slot) &&
+      (event.type === "battery_placed" || event.type === "connector_reseated" || event.type === "vents_cleared"),
+  );
+  const swapped = before.plan.retireBadBattery && before.closing.awaitingRetirement.length === 0;
+  return touched || swapped ? before.actingCause : null;
+}
 
 export function transition(view: CaseView, command: Command): TransitionResult {
   const { state } = view;
@@ -200,7 +236,8 @@ export function transition(view: CaseView, command: Command): TransitionResult {
       const text = {
         PARTNER_FIX: "the partner will try a safe fix.",
         WAITING_POWER: "waiting for power to return.",
-        TECHNICIAN: "a technician is needed.",
+        // Nobody can repair an area power cut, so say why someone goes all the same.
+        TECHNICIAN: command.causeId === "C1" ? "a power cut is not certain, so a technician will look." : "a technician is needed.",
       }[command.route];
       return accept([move(state, command.route, causeReason(command.causeId, text))]);
     }
@@ -224,12 +261,20 @@ export function transition(view: CaseView, command: Command): TransitionResult {
       if (!BEING_FIXED.includes(state)) return wrongState();
       return accept([
         { ...base, type: "partner_says_fixed", actor: "partner", slot: command.slot, note: command.note },
-        move(state, "VERIFYING", "The partner says it is fixed. Checking the readings."),
+        move(state, "VERIFYING", causeReason(interruptedFix(view), "The partner says it is fixed. Checking the readings.")),
       ]);
 
     case "power_returned":
       if (state !== "WAITING_POWER") return wrongState();
-      return accept([move(state, "VERIFYING", "Power is back. Checking the readings.")]);
+      return accept([move(state, "VERIFYING", causeReason(interruptedFix(view), "Power is back. Checking the readings."))]);
+
+    case "power_lost":
+      if (!POWER_CAN_FAIL.includes(state)) return wrongState();
+      return accept([move(state, "WAITING_POWER", causeReason("C1", "the power went. Waiting for it to return."))]);
+
+    case "resume_diagnosis":
+      if (state !== "WAITING_POWER") return wrongState();
+      return accept([move(state, "DIAGNOSING", command.reason)]);
 
     case "send_technician":
       if (state === "DIAGNOSING" || !BEFORE_TECHNICIAN.includes(state)) return wrongState();

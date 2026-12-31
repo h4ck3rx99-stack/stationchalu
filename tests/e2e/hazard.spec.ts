@@ -1,6 +1,31 @@
-import { expect, test } from "@playwright/test";
-import { HAZARD_ITEMS } from "../../core/safety/templates";
+import { expect, test, type Page } from "@playwright/test";
+import { HAZARD_ITEMS, HAZARD_TECHNICIAN, HAZARD_TECHNICIAN_HERE } from "../../core/safety/templates";
 import { HI, LAPTOP, PHONE, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report, settled } from "./helpers";
+
+/** The voice says the same about the technician as the line on the screen, and so does the text for screen readers. */
+async function expectSpokenAsShown(page: Page, line: string): Promise<void> {
+  const danger = page.getByTestId("hazard");
+  await expect(danger.locator("li").last()).toHaveText(line);
+  await expect(danger.locator("li").last()).toBeInViewport({ ratio: 1 });
+  const speech = await page.getByTestId("listen").getAttribute("data-speech");
+  expect(speech?.endsWith(` ${line}`)).toBe(true);
+  await expect(danger.locator("p.sr-only")).toHaveText(speech ?? "");
+}
+
+test("in a danger, voice and screen agree about the technician, in both languages, also once they are there", async ({ page }) => {
+  await open(page, PHONE);
+  await report(page, "धुआँ निकल रहा है");
+  await expectScreen(page, "hazard");
+  await expectSpokenAsShown(page, HAZARD_TECHNICIAN.hi);
+  await button(page, "English").click();
+  await expectSpokenAsShown(page, HAZARD_TECHNICIAN.en);
+  await page.evaluate(() => fetch("/api/command", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "technician_arrive" }),
+  }));
+  await expect(page.getByTestId("hazard")).toContainText(HAZARD_TECHNICIAN_HERE.en);
+  await expectSpokenAsShown(page, HAZARD_TECHNICIAN_HERE.en);
+  await expect(page.getByRole("link", { name: "Call 112" })).toBeInViewport({ ratio: 1 });
+});
 
 for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as const) {
   test(`the danger question at ${name}: the whole list is visible before No works`, async ({ page }) => {
@@ -36,7 +61,8 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
     // An item is a yes.
     await page.getByRole("button", { name: "चिंगारी", exact: true }).click();
     await expectScreen(page, "hazard");
-    for (const words of ["सभी लोग स्टेशन से दूर जाएं", "किसी भी चीज़ को हाथ न लगाएं", "टेक्नीशियन आ रहा है"]) await expect(page.getByTestId("hazard")).toContainText(words);
+    for (const words of ["सभी लोग स्टेशन से दूर जाएं", "किसी भी चीज़ को हाथ न लगाएं", HAZARD_TECHNICIAN.hi]) await expect(page.getByTestId("hazard")).toContainText(words);
+    await expectSpokenAsShown(page, HAZARD_TECHNICIAN.hi);
     await expect(page.getByRole("link", { name: "112 पर कॉल करें" })).toHaveAttribute("href", "tel:112");
     await expect(page.getByRole("link", { name: "112 पर कॉल करें" })).toBeInViewport({ ratio: 1 });
     // Nothing on the phone offers a way past the danger.

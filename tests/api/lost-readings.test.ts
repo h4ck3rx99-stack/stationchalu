@@ -79,23 +79,6 @@ describe("contact is lost while a fix is being checked", () => {
   });
 });
 
-it("contact lost during a power cut: a technician after 10 minutes, as nobody would see the power return", async () => {
-  const b = await opened();
-  let state = await b.do({ type: "inject_fault", causeId: "C1" });
-  for (let i = 0; i < 4 && theCase(state).currentCheck !== null; i += 1) {
-    const id = theCase(state).currentCheck?.id;
-    state = await b.do({ type: "answer_check", checkId: id, answer: id === "check_neighbour_power" ? "no" : "not_sure" });
-  }
-  // With readings, a power cut never gets a technician, however long it lasts.
-  later(60 * MINUTE);
-  expect(await b.state()).toMatchObject({ cases: [{ state: "WAITING_POWER" }], jobCards: [] });
-  await b.do({ type: "inject_fault", causeId: "C10" });
-  expect(theCase(await b.watch(9 * MINUTE)).state).toBe("WAITING_POWER");
-  state = await b.watch(2 * MINUTE);
-  expect(theCase(state)).toMatchObject({ state: "TECHNICIAN", failedFixes: [] });
-  expect(state.jobCards).toMatchObject([{ status: "en_route" }]);
-});
-
 describe("a technician who is on the job is not sent twice", () => {
   const jobsOf = (state: AppState) => state.jobCards.map((each) => each.status);
 

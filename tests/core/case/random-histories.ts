@@ -119,7 +119,8 @@ export function play(run: number, live: LiveCheck = "one random step", lossy = f
       DIAGNOSING: { type: "act", causeId: belief, route: pick(["TECHNICIAN", "PARTNER_FIX", "WAITING_POWER"] as const) },
       PARTNER_FIX: { type: "partner_says_fixed", slot, note: null },
       TECHNICIAN: { type: "partner_says_fixed", slot, note: null },
-      WAITING_POWER: { type: "power_returned" },
+      // Chosen by the run and not by `pick`, so that the other histories stay as they were.
+      WAITING_POWER: run % 7 === 0 ? { type: "resume_diagnosis", reason: "Still silent." } : { type: "power_returned" },
       HAZARD: pick([
         { type: "assign_technician", technicianId: "t", jobCardId: "j" },
         { type: "technician_sign_off", technicianId: "t", note: null },

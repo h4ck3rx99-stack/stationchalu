@@ -100,7 +100,7 @@ export function HazardQuestion({ view, texts, lang, clockOffset, notice, onAnswe
 }
 
 /** Move away, touch nothing, call 112. Nothing else to do on this screen. */
-export function HazardScreen({ texts, lang, technician }: { texts: AppState["hazardTexts"]; lang: Lang; technician: Words }) {
+export function HazardScreen({ emergencyNumber, lang, technician, message }: { emergencyNumber: string; lang: Lang; technician: Words; message: Words }) {
   const steps = [
     { Icon: LeaveIcon, text: PHONE.moveAway[lang] },
     { Icon: NoTouchIcon, text: PHONE.touchNothing[lang] },
@@ -111,14 +111,14 @@ export function HazardScreen({ texts, lang, technician }: { texts: AppState["haz
       <h3 className="flex items-center gap-2 text-4xl font-extrabold"><WarningIcon className="size-11" />{PHONE.danger[lang]}</h3>
       <ul className="space-y-3">
         {steps.map(({ Icon, text }) => (
-          <li key={text} className="flex items-center gap-3 text-2xl font-bold leading-tight"><Icon className="size-11 shrink-0" />{text}</li>
+          <li key={text} className="flex items-center gap-3 text-[22px] font-bold leading-tight"><Icon className="size-11 shrink-0" />{text}</li>
         ))}
       </ul>
-      <a {...INSTANT} href={`tel:${texts.emergencyNumber}`}
+      <a {...INSTANT} href={`tel:${emergencyNumber}`}
         className="mt-auto flex min-h-16 items-center justify-center gap-3 rounded-md bg-white text-2xl font-extrabold text-brick focus-visible:outline-white">
         <CallIcon className="size-8" />{PHONE.call[lang]}
       </a>
-      <p className="sr-only">{texts.message[lang]}</p>
+      <p className="sr-only">{message[lang]}</p>
     </div>
   );
 }
