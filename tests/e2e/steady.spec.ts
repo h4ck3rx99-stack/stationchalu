@@ -153,3 +153,24 @@ for (const speed of [10, 30, 60]) {
     }));
   });
 }
+
+test("the buttons of the simulator stay where they are when the last fault goes", async ({ page }) => {
+  await open(page, PHONE);
+  await goTo(page, "Station");
+  const places: number[] = [];
+  const note = async (): Promise<void> => {
+    // Within the panel: what is above it may change.
+    places.push(await page.getByTestId("bench").evaluate((bench) => {
+      const place = [...bench.querySelectorAll("button")].find((each) => each.textContent === "Place");
+      return Math.round((place?.getBoundingClientRect().top ?? 0) - bench.getBoundingClientRect().top);
+    }));
+  };
+  await note();
+  await breakSlot(page);
+  await expect(page.getByRole("button", { name: "Repair: Charger failed" })).toBeVisible();
+  await note();
+  await page.getByRole("button", { name: "Repair: Charger failed" }).click();
+  await expect(page.getByText("Nothing is broken.")).toBeVisible();
+  await note();
+  expect(new Set(places).size, places.join()).toBe(1);
+});

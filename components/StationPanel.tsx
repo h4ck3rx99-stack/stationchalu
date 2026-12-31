@@ -151,7 +151,8 @@ function Bench({ state, send }: { state: AppState; send: Send }) {
         <SlotSelect label="Slot of the fault" value={slot} onChange={setSlot} disabled={wide} />
         <Button kind={state.cases.length === 0 && faults.length === 0 ? "act" : "bench"} className={SMALL} disabled={state.events.full} onClick={() => run({ type: "inject_fault", causeId, slot: wide ? null : slot })}>Break</Button>
       </div>
-      {faults.length > 0 && (
+      {/* The first row always has its place: another screen may repair the fault while a finger is on a button below. */}
+      {faults.length === 0 ? <p className="mt-1.5 flex min-h-13 items-center rounded-md border-2 border-dashed border-bench-line pl-2.5 text-[#d9cde4] lg:min-h-10">Nothing is broken.</p> : (
         <ul className="mt-1.5 space-y-1.5">
           {faults.map((fault) => (
             <li key={fault.faultId} className="flex items-center justify-between gap-2 rounded-md bg-ink py-1 pl-2.5 pr-1">
