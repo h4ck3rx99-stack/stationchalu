@@ -54,6 +54,7 @@ body {
   background: var(--color-steel);
   color: var(--color-ink);
   line-height: 1.35;
+  overflow-wrap: break-word;
 }
 button,
 select,
@@ -69,6 +70,19 @@ button:disabled {
 }
 .on-dark :focus-visible {
   outline-color: var(--color-marigold);
+}
+
+/* New content takes no taps for a moment (lib/client/taps.ts), and shows that. */
+[data-settling] :is(button, a):not([data-instant]),
+button[aria-disabled="true"] {
+  opacity: 0.55;
+}
+[data-settling] button:not([data-instant]) {
+  cursor: progress;
+}
+/* No news from the server: what is shown is not what is. */
+[data-old="true"] {
+  filter: grayscale(1);
 }
 
 /* Readings are dense: condensed figures that do not jump about. */

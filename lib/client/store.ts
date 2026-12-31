@@ -5,6 +5,7 @@
  */
 import type { AppState, CaseStateView, Reason } from "../engine";
 import type { CommandReply } from "../session/http";
+import { stillShows } from "./view";
 
 export const POLL_MS = 1_000;
 const RETRY_MS = 2_000;
@@ -19,6 +20,10 @@ export interface Refused {
   readonly id: number;
   readonly caseId: string;
   readonly reason: Reason;
+  /** Simulated time of the refusal. */
+  readonly at: number;
+  /** The readings have moved on since. It never becomes current again. */
+  readonly past: boolean;
 }
 
 export interface Snapshot {
@@ -29,6 +34,8 @@ export interface Snapshot {
   readonly errorCode: string | null;
   /** Server clock minus this device's clock, in milliseconds. */
   readonly clockOffset: number;
+  /** This device's time when the server last answered with a state. */
+  readonly newsAt: number;
   readonly refused: Refused | null;
   /** Chances before the latest answer, by case and cause, to show what the answer changed. */
   readonly before: Readonly<Record<string, Readonly<Record<string, number>>>>;
@@ -36,11 +43,11 @@ export interface Snapshot {
 }
 
 const EMPTY: Snapshot = {
-  state: null, link: "loading", errorCode: null, clockOffset: 0, refused: null, before: {}, sending: false,
+  state: null, link: "loading", errorCode: null, clockOffset: 0, newsAt: 0, refused: null, before: {}, sending: false,
 };
 
 /** What `send` gives back: the server's reply, or null if it could not be reached. */
-export type Sent = Pick<CommandReply, "ok" | "reason" | "error"> | null;
+export type Sent = Pick<CommandReply, "ok" | "reason" | "error"> & { readonly state?: AppState } | null;
 
 function chances(view: CaseStateView): Record<string, number> {
   return Object.fromEntries(view.ranking.map(({ causeId, probability }) => [causeId, probability]));
@@ -116,7 +123,7 @@ export class StationStore {
       if (mine.signal.aborted) return;
       this.readClock(response);
       if (response.ok) this.accept(body as AppState, response.headers.get("ETag"));
-      else if (response.status === 304) this.set({ link: "live", errorCode: null });
+      else if (response.status === 304) this.set({ link: "live", errorCode: null, newsAt: Date.now() });
       else this.set({ link: "failed", errorCode: (body as CommandReply).error?.code ?? "internal" });
       if (!response.ok && response.status !== 304) next = RETRY_MS;
     } catch {
@@ -144,17 +151,30 @@ export class StationStore {
       const earlier = known?.cases.find((each) => each.id === view.id && each.openedAt === view.openedAt);
       if (earlier !== undefined && view.checksDone.length > earlier.checksDone.length) before[view.id] = chances(earlier);
     }
-    // A refusal is about the fault as it was. Once the case moves on, it is history.
-    const { refused } = this.snapshot;
+    // A refusal is about the fault as it was. Once the readings or the case move on, it is history.
+    let { refused } = this.snapshot;
     const about = state.cases.find((view) => view.id === refused?.caseId);
-    const over = about === undefined || ["VERIFYING", "CLOSED", "HAZARD"].includes(about.state);
+    if (about === undefined) refused = null;
+    else if (refused !== null && !refused.past) {
+      const over = ["VERIFYING", "CLOSED", "HAZARD"].includes(about.state) || !stillShows(refused.reason, state.readings);
+      if (over) refused = { ...refused, past: true };
+    }
     this.etag = etag;
-    this.set({ state, before, refused: over ? null : refused, link: "live", errorCode: null });
+    this.set({ state, before, refused, newsAt: Date.now(), link: "live", errorCode: null });
     // Only a session whose clock nobody has touched yet.
     if (known === null && state.clock.speed === 1 && state.clock.anchorSimTime === 0) {
       void this.send({ type: "set_speed", speed: DEMO_SPEED });
     }
   }
+
+  /**
+   * A tap by a person: one tap, one command. While one is on its way, another
+   * tap does nothing and gives undefined. A danger is always let through.
+   */
+  readonly tap = (command: Command): Promise<Sent> | undefined => {
+    const danger = command.type === "answer_hazard_question" && command.answer !== "no";
+    return this.waiting > 0 && !danger ? undefined : this.send(command);
+  };
 
   /** Sends a command after those already on their way. Never throws. */
   readonly send = (command: Command): Promise<Sent> => {
@@ -201,6 +221,6 @@ export class StationStore {
     if (command.type !== "say_fixed" || reply.ok || reply.error?.code !== "still_broken" || reply.reason === null) return;
     const caseId = typeof command.caseId === "string" ? command.caseId : (reply.state.cases[0]?.id ?? "");
     this.refusals += 1;
-    this.set({ refused: { id: this.refusals, caseId, reason: reply.reason } });
+    this.set({ refused: { id: this.refusals, caseId, reason: reply.reason, at: reply.state.clock.simTime, past: false } });
   }
 }

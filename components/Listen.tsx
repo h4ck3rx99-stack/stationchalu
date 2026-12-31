@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { INSTANT } from "../lib/client/taps";
 import { PHONE } from "../lib/i18n/phone";
 import type { Lang } from "../lib/i18n/reasons";
 import { SpeakerIcon, StopIcon } from "./icons";
@@ -28,7 +29,7 @@ export function Listen({ text, lang }: { text: string; lang: Lang }) {
     setSpeaking(true);
   };
   return (
-    <Button className="h-11 px-3" onClick={toggle} data-testid="listen" data-speech={text}>
+    <Button local {...INSTANT} className="h-11 px-3" onClick={toggle} data-testid="listen" data-speech={text}>
       {speaking ? <StopIcon className="size-5" /> : <SpeakerIcon className="size-5" />}
       {PHONE[speaking ? "stopReading" : "readAloud"][lang]}
     </Button>

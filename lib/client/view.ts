@@ -1,6 +1,6 @@
 /** Which case and which one instruction a screen shows. Pure, so that it can be tested without a browser. */
-import type { SlotNumber } from "../../core/types";
-import type { AppState, CaseStateView } from "../engine";
+import { NO_ERROR_CODE, SOC_FULL_PERCENT, THRESHOLDS, type SlotNumber, type StationReading } from "../../core/types";
+import type { AppState, CaseStateView, Reason } from "../engine";
 import type { Command } from "./store";
 
 /** A danger comes first, then the newest open case, then the last closed one. */
@@ -40,6 +40,39 @@ export function phoneScreen(view: CaseStateView | null): PhoneScreen {
   if (view.state === "TECHNICIAN") return "technician";
   if (view.state === "WAITING_POWER") return "waiting_power";
   return "please_wait";
+}
+
+/** The one thing the phone is about now. A notice from an earlier moment no longer applies. */
+export function momentKey(view: CaseStateView | null): string {
+  return [view?.id, phoneScreen(view), view?.round, view?.checksThisCase, view?.checksDone.length, view?.jobCardId].join(" ");
+}
+
+/**
+ * True while the newest reading still shows the fault behind a refusal. A
+ * reading that is missing shows nothing, so it does not count.
+ */
+export function stillShows({ code, conditionId, slot }: Reason, readings: StationReading): boolean {
+  if (conditionId === "supply_voltage_in_range") {
+    const { supplyPresent, supplyVoltage: volts } = readings;
+    return supplyPresent === false || (volts !== null && (volts < THRESHOLDS.supplyVoltageMinV || volts > THRESHOLDS.supplyVoltageMaxV));
+  }
+  if (slot === null) return false;
+  const now = readings.slots[slot];
+  switch (conditionId) {
+    case "charging_current_above_threshold":
+      return now.current !== null && now.current <= THRESHOLDS.minChargingCurrentA;
+    case "temperatures_normal":
+      return code === "over_hazard_limit"
+        ? (now.batteryTemp ?? 0) >= THRESHOLDS.batteryHazardTempC || (now.chargerTemp ?? 0) >= THRESHOLDS.chargerCriticalTempC
+        : (now.batteryTemp ?? 0) > THRESHOLDS.batteryNormalMaxTempC || (now.chargerTemp ?? 0) > THRESHOLDS.chargerNormalMaxTempC;
+    case "no_active_error_code":
+      return (now.errorCode !== null && now.errorCode !== NO_ERROR_CODE) || now.status === "fault";
+    case "soc_rising":
+      // One reading cannot show a falling charge, only a full battery.
+      return code === "battery_full" && (now.soc ?? 0) >= SOC_FULL_PERCENT;
+    default:
+      return false;
+  }
 }
 
 /** Changes when a new danger begins, so that the phone comes to the front once for each. */

@@ -12,6 +12,7 @@ interface Props {
   readonly view: CaseStateView | null;
   readonly before: Readonly<Record<string, number>> | undefined;
   readonly refused: Refused | null;
+  readonly old: boolean;
 }
 
 const SHOWN_CAUSES = 3;
@@ -92,7 +93,7 @@ function Cause({ cause, was, open, first, onOpen }: { cause: CauseState; was: nu
 
 /** On a phone, what matters now comes first: the proof, once there is something to prove. */
 const proofFirst = (view: CaseStateView, refused: Refused | null): boolean =>
-  refused !== null || view.state === "VERIFYING" || view.state === "CLOSED";
+  refused?.past === false || view.state === "VERIFYING" || view.state === "CLOSED";
 
 function Causes({ view, before }: { view: CaseStateView; before: Props["before"] }) {
   const [chosen, setChosen] = useState<string | null>(null);
@@ -118,7 +119,12 @@ function Response({ state, view }: { state: AppState; view: CaseStateView }) {
   const technician = state.technicians.find((each) => each.id === job?.technicianId);
   const moved = view.state === "CLOSED" ? [] : state.drivers.filter((each) => each.status !== "on_the_way");
   if (job === undefined && !view.noTechnicianFree && moved.length === 0) return null;
-  const status = job === undefined ? "" : { assigned: "sent", en_route: "on the way", on_site: "at the station", done: "done", cancelled: "not needed any more" }[job.status];
+  // Called off because the readings were good before the technician arrived.
+  const spared = job?.status === "cancelled" && view.state === "CLOSED";
+  const status = job === undefined ? "" : {
+    assigned: "sent", en_route: "on the way", on_site: "at the station", done: "came to the station",
+    cancelled: spared ? "was called, but the station charged again before arrival" : "was called off",
+  }[job.status];
   const part = job?.suggestedPart ?? null;
   return (
     <section aria-label="Response" data-testid="response" className="space-y-0.5 rounded-md bg-steel px-2.5 py-1.5 text-[15px] leading-tight">
@@ -157,14 +163,17 @@ const MARKS = {
   idle: { Icon: WaitIcon, word: "not checked yet", look: "bg-steel text-unknown" },
 } as const;
 
-function Checklist({ view, refused }: { view: CaseStateView; refused: Refused | null }) {
+function Checklist({ view, refused: latest, old }: { view: CaseStateView; refused: Refused | null; old: boolean }) {
+  // Only what the newest reading still shows is a fault now.
+  const refused = latest?.past === false ? latest : null;
+  const past = latest?.past === true ? latest : null;
   const { checklist } = view;
   const live = view.state === "VERIFYING" || view.state === "CLOSED";
   const required = checklist?.requiredSimMs || 180_000;
   const held = live ? (checklist?.heldSimMs ?? 0) : 0;
   const failed = view.lastFailureReason;
   return (
-    <section aria-labelledby="proof-title" data-testid="checklist" className={proofFirst(view, refused) ? "max-lg:-order-1" : ""} data-outcome={checklist?.outcome ?? "none"}>
+    <section aria-labelledby="proof-title" data-testid="checklist" className={proofFirst(view, refused) ? "max-lg:-order-1" : ""} data-outcome={checklist?.outcome ?? "none"} data-old={old}>
       <div className="flex items-end justify-between gap-2">
         <h3 id="proof-title" className="font-bold leading-tight">Proof before closing
           <span className="block text-sm font-normal text-ink-soft">All six must hold for 3 minutes. Nobody can close it by hand.</span></h3>
@@ -174,11 +183,15 @@ function Checklist({ view, refused }: { view: CaseStateView; refused: Refused | 
         <div className="h-full rounded-full bg-leaf transition-[width] duration-700 ease-linear" style={{ width: `${Math.min(100, (held / required) * 100)}%` }} />
       </div>
       {refused !== null ? (
-        <p data-testid="refused-line" className="mb-1 flex items-center gap-1.5 rounded bg-brick px-2 py-1 font-bold leading-tight text-white">
+        <p data-testid="refused-line" data-past="false" className="mb-1 flex items-center gap-1.5 rounded bg-brick px-2 py-1 font-bold leading-tight text-white">
           <CrossIcon className="size-5 shrink-0" />“Fixed” refused. {reasonWords(refused.reason).en}</p>
       ) : view.state === "DIAGNOSING" && failed !== null && (
         <p className="mb-1 flex items-center gap-1.5 rounded bg-brick-tint px-2 py-1 font-semibold leading-tight text-brick">
           <CrossIcon className="size-5 shrink-0" />Last check did not pass. {reasonWords(failed).en}</p>
+      )}
+      {past !== null && (
+        <p data-testid="refused-line" data-past="true" className="mb-1 flex items-center gap-1.5 text-[15px] leading-tight text-ink-soft">
+          <WaitIcon className="size-4 shrink-0" />Refused at {clockText(past.at)}. Then: {reasonWords(past.reason).en}</p>
       )}
       <ul className="grid gap-x-3 sm:grid-cols-2">
         {GATE_CONDITION_IDS.map((id) => {
@@ -218,7 +231,7 @@ function Timeline({ view }: { view: CaseStateView }) {
   );
 }
 
-export function CasePanel({ state, view, before, refused }: Props) {
+export function CasePanel({ state, view, before, refused, old }: Props) {
   if (view === null) {
     return (
       <div className="flex min-h-full flex-col gap-3" data-testid="case" data-state="none">
@@ -251,7 +264,7 @@ export function CasePanel({ state, view, before, refused }: Props) {
       </div>
       <Causes view={view} before={before} />
       <Response state={state} view={view} />
-      <Checklist view={view} refused={refused} />
+      <Checklist view={view} refused={refused} old={old} />
       <Timeline view={view} />
     </div>
   );

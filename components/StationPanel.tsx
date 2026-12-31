@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CAUSE_IDS, SLOT_NUMBERS, type CauseId, type SlotNumber } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
 import type { Command, Sent } from "../lib/client/store";
@@ -9,19 +9,31 @@ import { CheckIcon, CrossIcon, HandIcon, QuestionIcon, RiderIcon, WrenchIcon } f
 import { SlotCard } from "./SlotCard";
 import { Button } from "./ui";
 
-type Send = (command: Command) => Promise<Sent>;
+type Send = (command: Command) => Promise<Sent> | undefined;
 
 interface Props {
   readonly state: AppState;
   readonly view: CaseStateView | null;
   readonly send: Send;
+  /** No news for a while: the readings are not live. */
+  readonly old: boolean;
 }
+
+/** Long enough to read. A refusal is about one tap, so it must not stay as if it still held. */
+const REFUSAL_SHOWN_MS = 8_000;
 
 /** A command whose refusal is shown beside its button. */
 function useRefusal(send: Send) {
   const [refusal, setRefusal] = useState<string | null>(null);
+  useEffect(() => {
+    if (refusal === null) return undefined;
+    const timer = setTimeout(() => setRefusal(null), REFUSAL_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [refusal]);
   const run = async (command: Command): Promise<boolean> => {
-    const reply = await send(command);
+    const sent = send(command);
+    if (sent === undefined) return false;
+    const reply = await sent;
     setRefusal(reply?.ok ? null : replyWords(reply).en);
     return reply?.ok ?? false;
   };
@@ -38,13 +50,13 @@ function Fact({ name, value, state }: { name: string; value: string; state: "goo
   );
 }
 
-function StationFacts({ state }: { state: AppState }) {
+function StationFacts({ state, old }: { state: AppState; old: boolean }) {
   const { supplyVoltage, supplyPresent, networkUp } = state.readings;
   const inRange = supplyVoltage !== null && supplyVoltage >= 207 && supplyVoltage <= 253;
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
       <h2 className="text-lg font-bold">Station 1</h2>
-      <div className="flex gap-3">
+      <div data-old={old} className="flex gap-3">
         <Fact name="Supply" value={supplyVoltage === null ? "No reading" : supplyPresent === false ? "Off" : `${Math.round(supplyVoltage)} V`}
           state={supplyVoltage === null ? "unknown" : inRange ? "good" : "bad"} />
         <Fact name="Network" value={networkUp === null ? "No contact" : networkUp ? "On" : "Off"} state={networkUp ? "good" : networkUp === null ? "unknown" : "bad"} />
@@ -65,7 +77,7 @@ function Drivers({ state }: { state: AppState }) {
 }
 
 /** The person at the station: what the phone asks for, done in the simulator. */
-function HandsCard({ state, view, send }: Props & { view: CaseStateView }) {
+function HandsCard({ state, view, send }: Omit<Props, "old"> & { view: CaseStateView }) {
   const { refusal, run } = useRefusal(send);
   const [doneKey, setDoneKey] = useState<string | null>(null);
   const task = handsTask(state, view);
@@ -178,11 +190,11 @@ function Bench({ state, send }: { state: AppState; send: Send }) {
 }
 
 export function StationPanel(props: Props) {
-  const { state, view, send } = props;
+  const { state, view, send, old } = props;
   return (
     <div className="flex min-h-full flex-col gap-2">
-      <StationFacts state={state} />
-      <ul className="grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-4">
+      <StationFacts state={state} old={old} />
+      <ul data-testid="slots" data-old={old} className="grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-4">
         {SLOT_NUMBERS.map((slot) => <SlotCard key={slot} reading={state.readings.slots[slot]} there={state.physical.slots[slot]} />)}
       </ul>
       <Drivers state={state} />

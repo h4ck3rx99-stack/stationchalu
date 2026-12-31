@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { THRESHOLDS } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
+import { INSTANT } from "../lib/client/taps";
 import { PHONE } from "../lib/i18n/phone";
-import type { Lang } from "../lib/i18n/reasons";
+import type { Lang, Words } from "../lib/i18n/reasons";
 import { useNow } from "./hooks";
 import { CallIcon, HAZARD_ICONS, LeaveIcon, NoTouchIcon, WarningIcon, WrenchIcon } from "./icons";
 import { Button } from "./ui";
 
-/** Items on a row of their own, so that the list keeps its order and has no holes. */
-const WIDE: ReadonlySet<string> = new Set(["sparks", "swollen_or_hot", "electric_shock"]);
+/** Shares of a row of twelve, so that the list keeps its order, has no holes and stays short. */
+const WIDTHS: Readonly<Record<string, string>> = { sparks: "col-span-5", swollen_or_hot: "col-span-7", electric_shock: "col-span-12" };
+/** How long the question has to be in place before Yes, Not sure and No work. The server checks "No" again. */
+const HAZARD_SETTLE_MS = 1_500;
+/** "Send" and the countdown are equally wide, so "No" can never lie where "Send" was. */
+export const SEND_WIDTH = "w-20 shrink-0";
 /** The time there is to answer. Two clocks never agree to the second, so never show more. */
 const LONGEST = THRESHOLDS.hazardQuestionTimeoutMs / 1000;
 
@@ -17,6 +22,8 @@ interface QuestionProps {
   readonly texts: AppState["hazardTexts"];
   readonly lang: Lang;
   readonly clockOffset: number;
+  /** Why the last answer was not taken, or null. */
+  readonly notice: Words | null;
   readonly onAnswer: (answer: string) => void;
 }
 
@@ -24,7 +31,7 @@ interface QuestionProps {
  * The stored danger question. "No" clears a danger, so it works only once every
  * item of the list has been fully on the screen.
  */
-export function HazardQuestion({ view, texts, lang, clockOffset, onAnswer }: QuestionProps) {
+export function HazardQuestion({ view, texts, lang, clockOffset, notice, onAnswer }: QuestionProps) {
   const now = useNow(250);
   const list = useRef<HTMLUListElement>(null);
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
@@ -45,43 +52,49 @@ export function HazardQuestion({ view, texts, lang, clockOffset, onAnswer }: Que
   const allSeen = texts.items.every((item) => seen.has(`hazard-${item.id}`));
   const deadline = view.hazard.deadlineServerTime;
   const left = deadline === null ? null : Math.min(LONGEST, Math.max(0, Math.ceil((deadline - now - clockOffset) / 1000)));
+  const answer = (id: string) => texts.answers.find((each) => each.id === id)?.[lang] ?? id;
+  const notReady = notice ?? (allSeen ? null : PHONE.seeAllFirst);
   return (
-    <div className="flex min-h-full flex-col gap-2" data-testid="hazard-question">
-      <div className="flex items-start gap-2">
-        <WarningIcon className="mt-0.5 size-8 shrink-0 text-brick" />
-        <h3 className="flex-1 text-xl font-bold leading-snug">{texts.question[lang]}</h3>
-        {left !== null && (
-          <p role="timer" className="shrink-0 rounded-md bg-brick px-2 py-1 text-center text-white">
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="hazard-question" data-settle-ms={HAZARD_SETTLE_MS}>
+      <div data-scrolls="" tabIndex={0} role="region" aria-label={PHONE.danger[lang]} className="relative min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+        <div className="flex items-start gap-2">
+          <WarningIcon className="mt-0.5 size-7 shrink-0 text-brick" />
+          <h3 className="flex-1 text-xl font-bold leading-snug">{texts.question[lang]}</h3>
+        </div>
+        <p id="hazard-hint" className={notReady === null ? "text-ink-soft" : "font-semibold text-brick"}>{(notReady ?? PHONE.tapWhatHappened)[lang]}</p>
+        <ul ref={list} className="grid grid-cols-12 gap-1.5">
+          {texts.items.map((item) => {
+            const Icon = HAZARD_ICONS[item.id] ?? WarningIcon;
+            return (
+              <li key={item.id} id={`hazard-${item.id}`} className={WIDTHS[item.id] ?? "col-span-6"}>
+                {/* Counts at once: a danger tapped by mistake is the safe mistake. */}
+                <button type="button" {...INSTANT} onClick={() => onAnswer(item.id)}
+                  className="flex h-full min-h-12 w-full items-center gap-2 rounded-md border-2 border-brick bg-white px-2 py-0.5 text-left font-semibold leading-tight hover:bg-brick-tint">
+                  <Icon className="size-6 shrink-0 text-brick" />
+                  <span className="first-letter:uppercase">{item[lang]}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      {/*
+        The same two rows as below every other screen. "No" takes the place of
+        the text field, never of a button, and the countdown that of "Send".
+      */}
+      <div className="space-y-1.5 border-t-2 border-steel p-2">
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button kind="danger" className="min-h-12 text-lg" onClick={() => onAnswer("yes")}>{answer("yes")}</Button>
+          <Button className="min-h-12 px-1 text-lg" onClick={() => onAnswer("not_sure")}>{answer("not_sure")}</Button>
+        </div>
+        <div className="flex gap-1.5">
+          <Button className="h-12 min-w-0 flex-1 text-lg" disabled={!allSeen} onClick={() => onAnswer("no")} aria-describedby="hazard-hint">{answer("no")}</Button>
+          <p role="timer" className={`${SEND_WIDTH} grid h-12 content-center rounded-md bg-brick text-center text-white`}>
             <span className="figures block text-2xl font-bold leading-none" data-testid="countdown">{left}</span>
             <span className="text-[13px] leading-none">{PHONE.seconds[lang]}</span>
           </p>
-        )}
+        </div>
       </div>
-      <p className="text-ink-soft">{PHONE.tapWhatHappened[lang]}</p>
-      <ul ref={list} className="grid grid-cols-2 gap-1.5">
-        {texts.items.map((item) => {
-          const Icon = HAZARD_ICONS[item.id] ?? WarningIcon;
-          return (
-            <li key={item.id} id={`hazard-${item.id}`} className={WIDE.has(item.id) ? "col-span-2" : ""}>
-              <button type="button" onClick={() => onAnswer(item.id)}
-                className="flex min-h-12 w-full items-center gap-2 rounded-md border-2 border-brick bg-white px-2 py-1 text-left font-semibold leading-tight hover:bg-brick-tint">
-                <Icon className="size-7 shrink-0 text-brick" />
-                <span className="first-letter:uppercase">{item[lang]}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="mt-auto grid grid-cols-3 gap-1.5">
-        {texts.answers.map((answer) => (
-          <Button key={answer.id} kind={answer.id === "yes" ? "danger" : "plain"} className="min-h-14 px-1 text-lg"
-            disabled={answer.id === "no" && !allSeen} onClick={() => onAnswer(answer.id)}
-            aria-describedby={answer.id === "no" && !allSeen ? "see-all-first" : undefined}>
-            {answer[lang]}
-          </Button>
-        ))}
-      </div>
-      {!allSeen && <p id="see-all-first" className="text-center text-sm font-semibold text-brick">{PHONE.seeAllFirst[lang]}</p>}
     </div>
   );
 }
@@ -101,7 +114,7 @@ export function HazardScreen({ texts, lang, sent }: { texts: AppState["hazardTex
           <li key={text} className="flex items-center gap-3 text-2xl font-bold leading-tight"><Icon className="size-11 shrink-0" />{text}</li>
         ))}
       </ul>
-      <a href={`tel:${texts.emergencyNumber}`}
+      <a {...INSTANT} href={`tel:${texts.emergencyNumber}`}
         className="mt-auto flex min-h-16 items-center justify-center gap-3 rounded-md bg-white text-2xl font-extrabold text-brick focus-visible:outline-white">
         <CallIcon className="size-8" />{PHONE.call[lang]}
       </a>

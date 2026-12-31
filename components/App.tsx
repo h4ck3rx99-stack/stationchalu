@@ -1,14 +1,16 @@
 "use client";
 
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { StationStore, type Snapshot } from "../lib/client/store";
+import { guardTaps } from "../lib/client/taps";
 import { clockText, currentCase, dangerKey } from "../lib/client/view";
 import { wordsFor } from "../lib/i18n/reasons";
 import { CasePanel } from "./CasePanel";
 import { useNow } from "./hooks";
-import { CaseIcon, PhoneIcon, StationIcon, WarningIcon } from "./icons";
+import { CaseIcon, PhoneIcon, StationIcon, WaitIcon, WarningIcon } from "./icons";
 import { PhonePanel } from "./PhonePanel";
 import { StationPanel } from "./StationPanel";
+import { Sending } from "./ui";
 
 const SPEEDS = [1, 5, 10, 30, 60] as const;
 type Tab = "partner" | "station" | "case";
@@ -40,16 +42,30 @@ function Clock({ snapshot, onSpeed }: { snapshot: Snapshot; onSpeed: (speed: num
   );
 }
 
+/** Without news for this long, nothing on the screen may pass for live. */
+const OLD_AFTER_MS = 3_000;
+
+function useOld(snapshot: Snapshot): boolean {
+  const now = useNow(500);
+  return snapshot.state !== null && now - snapshot.newsAt > OLD_AFTER_MS;
+}
+
 /** Things to know about the demo itself, one line at a time, the most important first. */
-function Notices({ snapshot, onReset }: { snapshot: Snapshot; onReset: () => void }) {
+function Notices({ snapshot, old, onReset }: { snapshot: Snapshot; old: boolean; onReset: () => void }) {
   const { state, link, errorCode } = snapshot;
+  const seen = state === null || !old ? null : (
+    <span data-testid="old">Old readings, last seen {clockText(state.clock.simTime)}.</span>
+  );
   if (link === "offline" || link === "failed") {
     const { hi, en } = wordsFor(link === "offline" ? "offline" : (errorCode ?? "internal"));
     return (
       <p role="alert" data-testid="offline" className="flex flex-wrap items-center justify-center gap-x-3 bg-brick px-3 py-1.5 text-center font-semibold leading-tight text-white">
-        <WarningIcon className="size-5" /><span lang="hi">{hi}</span><span>{en}</span>
+        <WarningIcon className="size-5" /><span lang="hi">{hi}</span><span>{en}</span>{seen}
       </p>
     );
+  }
+  if (seen !== null) {
+    return <p role="status" className="flex items-center justify-center gap-2 bg-unknown px-3 py-1.5 font-semibold text-white"><WaitIcon className="size-5" />{seen}</p>;
   }
   if (state?.events.full) {
     return (
@@ -63,8 +79,10 @@ function Notices({ snapshot, onReset }: { snapshot: Snapshot; onReset: () => voi
 }
 
 function Panel({ id, active, className, children }: { id: Tab; active: Tab; className: string; children: ReactNode }) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => (panel.current === null ? undefined : guardTaps(panel.current)), []);
   return (
-    <section id={`panel-${id}`} aria-label={TABS.find((tab) => tab.id === id)?.en}
+    <section ref={panel} data-scrolls="" id={`panel-${id}`} aria-label={TABS.find((tab) => tab.id === id)?.en}
       className={`relative min-h-0 min-w-0 overflow-y-auto ${active === id ? "" : "max-lg:hidden"} ${className}`}>
       {children}
     </section>
@@ -75,6 +93,7 @@ export function App() {
   const [store] = useState(() => new StationStore());
   const snapshot = useSyncExternalStore(store.subscribe, store.get, store.getOnServer);
   const [picked, setPicked] = useState<{ tab: Tab; danger: string | null }>({ tab: "partner", danger: null });
+  const old = useOld(snapshot);
   const { state, refused } = snapshot;
   const view = state === null ? null : currentCase(state);
   const danger = dangerKey(view);
@@ -84,6 +103,7 @@ export function App() {
   const first = state !== null && state.cases.length === 0 && state.simulator.faults.length === 0;
 
   return (
+    <Sending value={snapshot.sending}>
     <div className="flex h-dvh flex-col">
       <header className="on-dark flex min-h-12 items-center gap-x-3 bg-ink px-3 py-0.5 text-white">
         <h1 className="text-xl font-extrabold tracking-tight">StationChalu</h1>
@@ -93,7 +113,7 @@ export function App() {
         {first && <p data-testid="guide" className="flex-1 text-center font-semibold max-lg:hidden">1. Break something, at the bottom left.</p>}
         <div className="ml-auto"><Clock snapshot={snapshot} onSpeed={(speed) => void store.send({ type: "set_speed", speed })} /></div>
       </header>
-      <Notices snapshot={snapshot} onReset={() => void store.send({ type: "reset_session" })} />
+      <Notices snapshot={snapshot} old={old} onReset={() => void store.send({ type: "reset_session" })} />
 
       {first && <p data-testid="guide-small" className="bg-bench px-3 py-1 text-center font-semibold text-white lg:hidden">1. Break something, on the Station screen.</p>}
 
@@ -105,13 +125,14 @@ export function App() {
       ) : (
         <main className="grid min-h-0 flex-1 lg:grid-cols-[25.5rem_20.5rem_minmax(0,1fr)] lg:gap-3 lg:p-3">
           <Panel id="station" active={active} className="max-lg:p-2.5">
-            <StationPanel state={state} view={view} send={store.send} />
+            <StationPanel state={state} view={view} send={store.tap} old={old} />
           </Panel>
           <Panel id="partner" active={active} className="!overflow-hidden">
-            <PhonePanel state={state} view={view} refused={about} clockOffset={snapshot.clockOffset} send={store.send} />
+            <PhonePanel state={state} view={view} refused={about} clockOffset={snapshot.clockOffset}
+              offline={snapshot.link === "offline"} send={store.tap} />
           </Panel>
           <Panel id="case" active={active} className="bg-enamel p-3 lg:rounded-lg">
-            <CasePanel key={view?.id} state={state} view={view} before={view === null ? undefined : snapshot.before[view.id]} refused={about} />
+            <CasePanel key={view?.id} state={state} view={view} before={view === null ? undefined : snapshot.before[view.id]} refused={about} old={old} />
             {state.storage === "memory" && <p className="mt-3 text-sm text-ink-soft lg:hidden">This demo session may reset.</p>}
           </Panel>
         </main>
@@ -129,5 +150,6 @@ export function App() {
         </nav>
       )}
     </div>
+    </Sending>
   );
 }

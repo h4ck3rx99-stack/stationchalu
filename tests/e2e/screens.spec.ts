@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { HI, LAPTOP, PHONE, breakSlot, button, doIt, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone } from "./helpers";
+import { HI, LAPTOP, PHONE, breakSlot, button, doIt, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, settled } from "./helpers";
 
 test("two visitors never see each other's station", async ({ browser }) => {
   const [mine, yours] = await Promise.all([browser.newContext(), browser.newContext()]);
@@ -30,6 +30,7 @@ test("an answer the readings contradict is not counted, and is asked again", asy
   await breakSlot(page, "Battery protection fault");
   await expectScreen(page, "check");
   await doIt(page);
+  await settled(page);
   await button(page, HI.doesNotCharge).click();
   await expect(phone(page)).toContainText("रीडिंग कुछ और दिखा रही है");
   await expect(page.getByTestId("case")).toContainText("Not counted.");
@@ -38,10 +39,12 @@ test("an answer the readings contradict is not counted, and is asked again", asy
 test("the phone switches to English and back, and the voice reads what is shown", async ({ page }) => {
   await open(page);
   await expect(phone(page)).toHaveAttribute("lang", "hi");
+  await settled(page);
   await button(page, "English").click();
   await expect(phone(page)).toContainText("What is wrong?");
   await expect(phone(page)).not.toContainText("क्या दिक्कत है");
   await expect(page.getByTestId("listen")).toHaveAttribute("data-speech", /What is wrong\?/);
+  await settled(page);
   await button(page, "हिन्दी").click();
   await expect(phone(page)).toContainText("क्या दिक्कत है?");
 });
@@ -87,6 +90,7 @@ test("reset gives a new station at the demo speed", async ({ page }) => {
   await breakSlot(page);
   await expectScreen(page, "check");
   await expect(page.getByTestId("guide")).toHaveCount(0);
+  await settled(page);
   await button(page, "Reset").click();
   await expectScreen(page, "home");
   await expect(page.getByTestId("guide")).toBeVisible();
@@ -120,11 +124,14 @@ test("a first visitor on a phone sees where to begin", async ({ page }) => {
 test("works with the keyboard alone", async ({ page }) => {
   await open(page);
   await button(page, "Break").focus();
+  await settled(page);
   await page.keyboard.press("Enter");
   await expectScreen(page, "check");
   await button(page, HI.fixed).focus();
+  await settled(page);
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("refusal")).toBeVisible();
+  await settled(page);
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("refusal")).toHaveCount(0);
 });

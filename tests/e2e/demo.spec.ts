@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { HI, LAPTOP, PHONE, breakSlot, button, doIt, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report } from "./helpers";
+import { HI, LAPTOP, PHONE, breakSlot, button, doIt, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report, settled } from "./helpers";
 
 for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as const) {
   test(`the six demo steps at ${name}, with no LLM key`, async ({ page }) => {
@@ -31,6 +31,7 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
     }
     await inView();
     await doIt(page);
+    await settled(page);
     await button(page, HI.doesNotCharge).click();
     await goTo(page, "Case");
     await expect(page.getByTestId("cause-C4")).toContainText(/up \d\d/);
@@ -39,6 +40,7 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
     await goTo(page, "Partner");
     // 79% is just under the line, so there may be one more question.
     await expect(phone(page)).toHaveAttribute("data-screen", /check|technician/);
+    await settled(page);
     if ((await phone(page).getAttribute("data-screen")) === "check") await button(page, HI.doesNotCharge).click();
 
     // 4. A technician is sent with the right part, and two drivers are rerouted.
@@ -50,6 +52,7 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
 
     // 5. "Fixed" while it is still broken: refused, in Hindi, with the measured current.
     await goTo(page, "Partner");
+    await settled(page);
     await button(page, HI.fixed).click();
     const refusal = page.getByTestId("refusal");
     await expect(refusal).toContainText("अभी ठीक नहीं हुआ है");
@@ -58,6 +61,7 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
     await expect(button(page, HI.okay)).toBeInViewport({ ratio: 1 });
     await expect(button(page, HI.okay)).toBeFocused();
     await expectAccessible(page);
+    await settled(page);
     await button(page, HI.okay).click();
     await expect(refusal).toHaveCount(0);
     await goTo(page, "Case");
@@ -68,6 +72,7 @@ for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as con
 
     // 6. Repair the slot. The checklist turns green and the case closes itself.
     await goTo(page, "Station");
+    await settled(page);
     await button(page, "Repair: Charger failed").click();
     await goTo(page, "Case");
     await expect(page.getByTestId("case")).toHaveAttribute("data-state", "VERIFYING", { timeout: 10_000 });

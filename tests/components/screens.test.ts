@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CAUSE_IDS, type CheckId } from "../../core/types";
+import { CAUSE_IDS, GATE_CONDITION_IDS, type CheckId } from "../../core/types";
 import type { Db } from "../../lib/db";
 import type { AppState } from "../../lib/engine";
-import { clockText, currentCase, focusSlot, handsTask, phoneScreen, type PhoneScreen } from "../../lib/client/view";
+import { clockText, currentCase, focusSlot, handsTask, phoneScreen, stillShows, type PhoneScreen } from "../../lib/client/view";
 import { STATION_WIDE } from "../../lib/i18n/names";
 import { Browser, MINUTE, SECOND, later, startServer, stopServer } from "../api/helpers";
 
@@ -119,4 +119,23 @@ it("writes times as people read them", () => {
   expect(clockText(3_725_900)).toBe("1:02:05");
   expect(clockText(180_000, true)).toBe("3:00");
   expect(clockText(-5, true)).toBe("0:00");
+});
+
+it("a refusal is current only while the newest reading still shows its fault", async () => {
+  const b = new Browser();
+  await b.state();
+  await b.do({ type: "inject_fault", causeId: "C4", slot: 3 });
+  later(10 * SECOND);
+  const { reason, state: broken } = await b.send({ type: "say_fixed" });
+  if (reason === null) throw new Error("no reason");
+  expect(stillShows(reason, broken.readings)).toBe(true);
+  await b.do({ type: "repair", faultId: broken.simulator.faults[0].faultId });
+  later(10 * SECOND);
+  expect(stillShows(reason, (await b.state()).readings)).toBe(false);
+  // A silent station shows nothing, so an old refusal must not pass for news.
+  await b.do({ type: "inject_fault", causeId: "C10", slot: null });
+  later(10 * SECOND);
+  const silent = await b.state();
+  expect(silent.readings.slots[3].current).toBeNull();
+  for (const conditionId of GATE_CONDITION_IDS) expect(stillShows({ ...reason, conditionId }, silent.readings)).toBe(false);
 });

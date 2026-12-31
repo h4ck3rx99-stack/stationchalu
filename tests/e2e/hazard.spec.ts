@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { HAZARD_ITEMS } from "../../core/safety/templates";
-import { HI, LAPTOP, PHONE, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report } from "./helpers";
+import { HI, LAPTOP, PHONE, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report, settled } from "./helpers";
 
 for (const [name, size] of [["1280 x 720", LAPTOP], ["360 x 640", PHONE]] as const) {
   test(`the danger question at ${name}: the whole list is visible before No works`, async ({ page }) => {
@@ -56,6 +56,7 @@ test("No stays off until the end of the list has been scrolled into view", async
   await last.scrollIntoViewIfNeeded();
   await button(page, HI.no).scrollIntoViewIfNeeded();
   await expect(button(page, HI.no)).toBeEnabled();
+  await settled(page);
   await button(page, HI.no).click();
   await expect(phone(page)).not.toHaveAttribute("data-screen", /hazard/);
 });

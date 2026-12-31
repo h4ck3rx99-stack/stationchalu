@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { createContext, useContext, type ComponentProps } from "react";
 
 const KINDS = {
   /** Marigold: the one thing to do now. */
@@ -8,9 +8,24 @@ const KINDS = {
   danger: "bg-brick text-white hover:brightness-90",
 } as const;
 
-export function Button({ kind = "plain", className = "", ...rest }: ComponentProps<"button"> & { kind?: keyof typeof KINDS }) {
+/** True while a command is on its way: then no button sends another. */
+export const Sending = createContext(false);
+
+interface Props extends ComponentProps<"button"> {
+  readonly kind?: keyof typeof KINDS;
+  /** Sends no command, so it always works. */
+  readonly local?: boolean;
+}
+
+/**
+ * While a command is on its way a button is `aria-disabled` and not `disabled`,
+ * so that somebody using the keyboard does not lose their place.
+ */
+export function Button({ kind = "plain", local = false, className = "", onClick, ...rest }: Props) {
+  const off = useContext(Sending) && !local;
   return (
-    <button type="button" {...rest}
+    <button type="button" {...rest} aria-disabled={off || undefined}
+      onClick={(event) => { if (off) event.preventDefault(); else onClick?.(event); }}
       className={`inline-flex items-center justify-center gap-2 rounded-md font-semibold leading-tight disabled:opacity-60 ${KINDS[kind]} ${className}`} />
   );
 }

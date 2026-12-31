@@ -3,10 +3,11 @@ import { FALLBACK_ACKNOWLEDGEMENTS, FALLBACK_GREETINGS, hazardQuestionSpeech } f
 import { NOT_SURE_ANSWER, type CheckDefinition } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
 import type { Command, Refused, Sent } from "../lib/client/store";
-import { clockText, phoneScreen } from "../lib/client/view";
+import { INSTANT } from "../lib/client/taps";
+import { clockText, currentCase, momentKey, phoneScreen } from "../lib/client/view";
 import { PHONE, QUICK_REPORTS } from "../lib/i18n/phone";
 import { reasonWords, replyWords, type Lang, type Words } from "../lib/i18n/reasons";
-import { HazardQuestion, HazardScreen } from "./Hazard";
+import { HazardQuestion, HazardScreen, SEND_WIDTH } from "./Hazard";
 import { CheckIcon, CrossIcon, WaitIcon, WrenchIcon } from "./icons";
 import { Listen } from "./Listen";
 import { Meter, isMeterUnit } from "./Meter";
@@ -17,7 +18,9 @@ interface Props {
   readonly view: CaseStateView | null;
   readonly refused: Refused | null;
   readonly clockOffset: number;
-  readonly send: (command: Command) => Promise<Sent>;
+  /** True while the server cannot be reached. */
+  readonly offline: boolean;
+  readonly send: (command: Command) => Promise<Sent> | undefined;
 }
 
 /** What the voice reads for a check: the hint, the instruction, then the answers. */
@@ -95,7 +98,7 @@ function Refusal({ refused, lang, onClose }: { refused: Refused; lang: Lang; onC
         <p className="text-2xl font-bold leading-snug">{reasonWords(reason)[lang]}</p>
         <p className="text-lg leading-snug">{PHONE.notFixedWhy[lang]}</p>
       </div>
-      <Button ref={button} kind="plain" className="mt-auto min-h-14 text-xl" onClick={onClose}>{PHONE.understood[lang]}</Button>
+      <Button ref={button} local kind="plain" className="mt-auto min-h-14 text-xl" onClick={onClose}>{PHONE.understood[lang]}</Button>
     </div>
   );
 }
@@ -116,28 +119,39 @@ function Verifying({ view, lang }: { view: CaseStateView; lang: Lang }) {
   );
 }
 
-export function PhonePanel({ state, view, refused, clockOffset, send }: Props) {
+export function PhonePanel({ state, view, refused: latest, clockOffset, offline, send }: Props) {
   const [lang, setLang] = useState<Lang>("hi");
   const [text, setText] = useState("");
   /** The partner's last words, and what became of the last tap. */
-  const [said, setSaid] = useState<string | null>(null);
-  const [notice, setNotice] = useState<Words | null>(null);
+  const [said, setSaid] = useState<{ text: string; caseId: string | null } | null>(null);
+  const [told, setTold] = useState<{ words: Words; moment: string; offline: boolean; refused: boolean } | null>(null);
   const [readId, setReadId] = useState(0);
   const screen = phoneScreen(view);
   const caseId = view?.id ?? null;
+  // Only while the readings still show the fault. After that it is history, on the case screen.
+  const refused = latest?.past === false ? latest : null;
+  // A notice belongs to the moment it was made for: "no internet" to being offline, the rest to one instruction.
+  const notice = told !== null && (told.offline ? offline : told.moment === momentKey(view)) ? told.words : null;
 
-  const act = async (command: Command, done: Words | null = null): Promise<boolean> => {
-    setNotice(null);
-    const reply = await send(command);
-    if (reply?.ok) setNotice(reply.reason?.code === "technician_already_sent" ? replyWords(reply) : done);
-    // A contradicted "Fixed" has a screen of its own.
-    else if (reply?.error?.code !== "still_broken") setNotice(replyWords(reply));
-    return reply?.ok ?? false;
+  const act = async (command: Command, done: Words | null = null): Promise<Sent | undefined> => {
+    const sent = send(command);
+    if (sent === undefined) return undefined;
+    setTold(null);
+    const reply = await sent;
+    const moment = momentKey(reply?.state === undefined ? view : currentCase(reply.state));
+    const words = reply?.ok
+      ? (reply.reason?.code === "technician_already_sent" ? replyWords(reply) : done)
+      // A contradicted "Fixed" has a screen of its own.
+      : reply?.error?.code === "still_broken" ? null : replyWords(reply);
+    if (words !== null) setTold({ words, moment, offline: reply === null, refused: reply?.ok !== true });
+    return reply;
   };
   const report = async (words: string): Promise<void> => {
     if (words.trim() === "") return;
-    setSaid(words);
-    if (await act({ type: "report", text: words }, FALLBACK_ACKNOWLEDGEMENTS[0])) setText("");
+    const reply = await act({ type: "report", text: words }, FALLBACK_ACKNOWLEDGEMENTS[0]);
+    if (!reply?.ok) return;
+    setText("");
+    setSaid({ text: words, caseId: reply.state === undefined ? null : (currentCase(reply.state)?.id ?? null) });
   };
 
   const job = state.jobCards.find((card) => card.id === view?.jobCardId);
@@ -170,50 +184,51 @@ export function PhonePanel({ state, view, refused, clockOffset, send }: Props) {
         <h2 className="sr-only">{PHONE.title[lang]}</h2>
         {state.basicMode && <p title={PHONE.basicModeWhy[lang]} className="mr-auto text-sm font-semibold text-ink-soft">{PHONE.basicMode[lang]}</p>}
         <Listen key={speech} text={speech} lang={lang} />
-        <Button className="ml-0 h-11 px-3" lang={lang === "hi" ? "en" : "hi"} onClick={() => setLang(lang === "hi" ? "en" : "hi")}>{PHONE.otherLanguage[lang]}</Button>
+        <Button local {...INSTANT} className="h-11 px-3" lang={lang === "hi" ? "en" : "hi"} onClick={() => setLang(lang === "hi" ? "en" : "hi")}>{PHONE.otherLanguage[lang]}</Button>
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div className="relative min-h-0 flex-1 overflow-y-auto p-3" tabIndex={0} aria-live="polite" role="region" aria-label={PHONE.title[lang]}>
-          {screen === "hazard_question" && view !== null && (
-            <HazardQuestion key={`${view.id} ${view.hazard.deadlineServerTime}`} view={view} texts={state.hazardTexts} lang={lang}
-              clockOffset={clockOffset} onAnswer={(answer) => act({ type: "answer_hazard_question", caseId, answer })} />
-          )}
-          {screen === "hazard" && <HazardScreen texts={state.hazardTexts} lang={lang} sent={view?.noTechnicianFree !== true} />}
-          {screen === "home" && (
-            <div className="flex flex-col gap-2.5">
-              <p className="text-lg text-ink-soft">{FALLBACK_GREETINGS[0][lang]}</p>
-              <h3 className="text-[28px] font-bold leading-tight">{PHONE.whatIsWrong[lang]}</h3>
-              {QUICK_REPORTS.map((each) => (
-                <Button key={each.en} className="min-h-14 justify-start px-3 text-left text-lg" onClick={() => report(each[lang])}>{each[lang]}</Button>
-              ))}
-              <p className="text-ink-soft">{PHONE.tapOrWrite[lang]}</p>
-            </div>
-          )}
-          {!isDanger && said !== null && screen !== "home" && screen !== "closed" && (
-            <p className="mb-2.5 ml-8 rounded-lg rounded-br-none bg-steel px-3 py-1.5 leading-snug">
-              <span className="sr-only">{PHONE.youSaid[lang]}: </span>{said}
-            </p>
-          )}
-          {!isDanger && notice !== null && <p role="status" className="mb-2.5 rounded-md bg-marigold-tint px-2.5 py-1.5 font-semibold leading-snug">{notice[lang]}</p>}
-          {!isDanger && refused !== null && refused.id === readId && (
-            <p className="mb-2.5 flex items-center gap-2 rounded-md bg-brick-tint px-2.5 py-1.5 font-semibold leading-snug text-brick">
-              <CrossIcon className="size-5 shrink-0" />{reasonWords(refused.reason)[lang]}
-            </p>
-          )}
-          {check && view && (
-            <Check check={check} view={view} lang={lang} isFix={screen === "fix"}
-              onAnswer={(answer) => act({ type: "answer_check", caseId, checkId: check.id, answer })} />
-          )}
-          {screen === "verifying" && view !== null && <Verifying view={view} lang={lang} />}
-          {message !== null && (
-            <Message title={message.title[lang]} why={message.why[lang]}
-              icon={screen === "closed" ? <CheckIcon className="size-14 rounded-full bg-leaf p-2.5 text-white" />
-                : screen === "technician" ? <WrenchIcon className="size-12" /> : <WaitIcon className="size-12" />}>
-              {screen === "closed" && <p className="text-lg">{PHONE.newProblem[lang]}</p>}
-            </Message>
+        {screen === "hazard_question" && view !== null ? (
+          <HazardQuestion key={`${view.id} ${view.hazard.deadlineServerTime}`} view={view} texts={state.hazardTexts} lang={lang}
+            clockOffset={clockOffset} notice={told?.refused ? notice : null} onAnswer={(answer) => void act({ type: "answer_hazard_question", caseId, answer })} />
+        ) : (
+          <div data-scrolls="" className="relative min-h-0 flex-1 overflow-y-auto p-3" tabIndex={0} aria-live="polite" role="region" aria-label={PHONE.title[lang]}>
+            {screen === "hazard" && <HazardScreen texts={state.hazardTexts} lang={lang} sent={view?.noTechnicianFree !== true} />}
+            {screen === "home" && (
+              <div className="flex flex-col gap-2.5">
+                <p className="text-lg text-ink-soft">{FALLBACK_GREETINGS[0][lang]}</p>
+                <h3 className="text-[28px] font-bold leading-tight">{PHONE.whatIsWrong[lang]}</h3>
+                {QUICK_REPORTS.map((each) => (
+                  <Button key={each.en} className="min-h-14 justify-start px-3 text-left text-lg" onClick={() => report(each[lang])}>{each[lang]}</Button>
+                ))}
+                <p className="text-ink-soft">{PHONE.tapOrWrite[lang]}</p>
+              </div>
+            )}
+            {!isDanger && said !== null && said.caseId === caseId && screen !== "home" && screen !== "closed" && (
+              <p className="mb-2.5 ml-8 rounded-lg rounded-br-none bg-steel px-3 py-1.5 leading-snug">
+                <span className="sr-only">{PHONE.youSaid[lang]}: </span>{said.text}
+              </p>
+            )}
+            {!isDanger && notice !== null && <p role="status" className="mb-2.5 rounded-md bg-marigold-tint px-2.5 py-1.5 font-semibold leading-snug">{notice[lang]}</p>}
+            {!isDanger && refused !== null && refused.id === readId && (
+              <p className="mb-2.5 flex items-center gap-2 rounded-md bg-brick-tint px-2.5 py-1.5 font-semibold leading-snug text-brick">
+                <CrossIcon className="size-5 shrink-0" />{reasonWords(refused.reason)[lang]}
+              </p>
+            )}
+            {check && view && (
+              <Check check={check} view={view} lang={lang} isFix={screen === "fix"}
+                onAnswer={(answer) => act({ type: "answer_check", caseId, checkId: check.id, answer })} />
+            )}
+            {screen === "verifying" && view !== null && <Verifying view={view} lang={lang} />}
+            {message !== null && (
+              <Message title={message.title[lang]} why={message.why[lang]}
+                icon={screen === "closed" ? <CheckIcon className="size-14 rounded-full bg-leaf p-2.5 text-white" />
+                  : screen === "technician" ? <WrenchIcon className="size-12" /> : <WaitIcon className="size-12" />}>
+                {screen === "closed" && <p className="text-lg">{PHONE.newProblem[lang]}</p>}
+              </Message>
           )}
         </div>
+        )}
 
         {!isDanger && (
           <div className="space-y-1.5 border-t-2 border-steel p-2">
@@ -227,7 +242,7 @@ export function PhonePanel({ state, view, refused, clockOffset, send }: Props) {
               <input value={text} onChange={(event) => setText(event.target.value)} maxLength={500} enterKeyHint="send"
                 aria-label={PHONE.write[lang]} placeholder={PHONE.write[lang]}
                 className="h-12 min-w-0 flex-1 rounded-md border-2 border-ink-soft bg-white px-3 text-lg placeholder:text-ink-soft" />
-              <Button type="submit" className="h-12 px-4 text-lg">{PHONE.send[lang]}</Button>
+              <Button type="submit" className={`${SEND_WIDTH} h-12 text-lg`}>{PHONE.send[lang]}</Button>
             </form>
           </div>
         )}
