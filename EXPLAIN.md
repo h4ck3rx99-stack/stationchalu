@@ -71,21 +71,21 @@ In those 3 minutes the charge rises 1.5 points, which is 0.5 a minute. That rise
 - It uses Bayes' rule: start with how common each cause is, then adjust with every clue. All the numbers are in one table, and every row says why.
 - "Not sure" changes nothing. Punishing an honest answer would teach people to guess.
 - "Something else" never drops below 2%, so the system can always admit it does not know.
-- Partners make mistakes. The battery-swap and reseat checks assume 1 answer in 10 is wrong, so a single answer counts for less.
+- Partners make mistakes, so answers are checked. After a battery swap, the live readings are compared with the answer. If they agree, we assume a 1 in 20 chance it is still misleading. If the readings cannot tell, 1 in 5, and it is marked "partner-reported, not confirmed". If they disagree, the readings win and the question is asked once more.
 
 **Worked example** (simulated charger failure in slot 3).
 
 | What we know | Charger failed (C4) | Battery fault (C7) | Loose connector (C6) |
 |---|---|---|---|
 | Readings only | 54.8% | 29.9% | 12.8% |
-| The battery charges in another slot | 74.2% | 6.6% | 17.0% |
-| A good battery fails in slot 3 too | **82.4%** | 1.2% | 14.3% |
+| The battery charges in another slot, confirmed by the readings | 76.0% | 4.4% | 17.4% |
+| A good battery fails in slot 3 too, also confirmed | **83.2%** | 0.5% | 14.2% |
 
-Above 80% it stops asking and acts, after two questions.
+Above 80% it stops asking and acts, after two questions. The app may ask them in the other order.
 
 **Questions a judge might ask**
 1. *Where do the probabilities come from?* From our own reasoning, not from real station data. The table is easy to replace once real repair records exist.
-2. *Can a wrong answer fool it?* Sometimes. If the partner wrongly says a good battery failed too, a battery fault can be ranked as a charger fault at about 81%. That costs a wasted visit, but the case still cannot close until the slot really charges.
+2. *Can a wrong answer fool it?* When the readings can check a swap answer, a wrong one is caught and ignored. When they cannot, for example because the battery was never moved, wrong answers can still push a wrong cause to 82-85%. That costs a wasted visit, but closing still needs the slot to really charge.
 3. *Why not a trained AI model?* There is no real data to train on, and a table can be explained line by line. When it is wrong, we can see which row caused it.
 
 ## T2: Keeping people safe
@@ -131,7 +131,7 @@ Above 80% it stops asking and acts, after two questions.
 All three are permanent tests that must never be removed. The lesson: people who write code test what they thought of. Someone else has to test what they did not.
 
 **Questions a judge might ask**
-1. *How sure are you that it cannot close a broken station?* No tested path does it. In the last round the evaluator ran 4,600 random case histories with 5,987 cases, and none closed while broken or got stuck. That is strong evidence in a simulation, not a proof about real stations.
+1. *How sure are you that it cannot close a broken station?* Apart from the 5-second case in the next answer, no tested path does it. In the last round the evaluator ran 4,600 random case histories with 5,987 cases, and none closed while broken or got stuck. That is strong evidence in a simulation, not a proof about real stations.
 2. *What can it still miss?* A fault that starts in the last 5 seconds before closing, because readings arrive every 5 seconds. If the slot fails again within 24 hours, the same case reopens.
 3. *Could the AI close a case?* No. It has no way to do it. The AI can only turn a report into facts and write short, checked texts.
 
@@ -183,3 +183,64 @@ The builder then found two dead ends while writing tests that check whether an o
 1. *Is 0 of 300 proof?* No. With 300 separate cases, the true rate could still be up to about 1.3%. Some of the 300 are near copies, so the real limit could be well above that; we have not counted it. And it is a simulation.
 2. *Who wrote the test?* A Gemini session wrote the scenarios. Claude wrote the diagnosis and is blocked from the scenario folder. It all ran on one computer, so this is a careful separation, not proof.
 3. *Why show weak results?* Because the gate is what makes the system safe, not a perfect diagnosis. A wrong guess costs time. In these 300 cases it never closed a broken station.
+
+## T7: The three main screens
+
+**What it does.** Shows the whole story at once on a laptop: the station, the partner's phone in Hindi, and the case. On a phone you see one at a time, partner first.
+
+**Why it is built this way.**
+- The partner sees one instruction at a time, with a picture and big buttons. A shop owner is standing at a machine, not reading a manual.
+- "Fixed" on a broken slot fills the phone with "अभी ठीक नहीं हुआ है" and a meter showing 0 A. The proof is something you can see, not a rule you must believe.
+- Old readings turn grey with the time they were last seen. A missing reading says "No reading", never 0.
+- The simulator's controls have their own colour, so nobody mistakes "Break something" for part of the product.
+
+**Worked example** (10 times speed). Break slot 3's charger. The app asks one or two questions and calls a technician with a charger part. Tap "Fixed": refused, 0 A. Tap Repair, and the 3-minute check takes 18 real seconds. The whole run takes about 45 seconds.
+
+**What independent testing caught.** On the first version, a quick double tap on Send also answered "No" to the danger question, because "No" appeared under the finger. It happened 12 times out of 12, and the danger check was skipped unread. *Now* the screen waits 1.5 seconds before it takes a "No", the buttons sit elsewhere, and the server refuses a "No" that comes too fast. Tapping a danger in the list counts at once, and the server never refuses a "Yes".
+
+**Questions a judge might ask**
+1. *Does it work without AI?* Yes. This version uses no AI at all. The phone shows "सामान्य मोड" (basic mode).
+2. *Has a real partner used it?* No. A model checked the Hindi, not yet a person. It has not been tried on a real phone or with a screen reader either.
+3. *Why does it sometimes ask two questions?* One answer leaves the charger fault just under our 80% limit. We kept the limit and did not adjust it for the demo.
+
+## T9: Technician and operations screens
+
+**What it does.** The technician gets a job card on the phone: which station and slot, what part to bring, the likely causes, and which of the partner's answers the readings confirmed. Operations sees all open cases, drivers and stock, with a simple map.
+
+**Why it is built this way.**
+- The technician should arrive with the right part and not repeat the partner's checks.
+- Signing off does not close a case. It starts the reading check, the same as for everyone else.
+- A technician cannot sign off a slot that is hot and not cooling. The card names the slot and the temperature.
+- The map is drawn from made-up coordinates and says so. The lists beside it carry the same information.
+
+**Worked example.** Slot 3's charger fails. Driver A goes to Station 2, 1.3 km by road, with about 3 minutes' wait. Driver B goes to Station 3, 1.7 km. Each has one battery kept for the travel time plus 10 minutes. The technician who is sent has a charger module in the van.
+
+**What independent testing caught.** Operations said "Station 1 has a fault" when someone had only sent a report and all 8 slots were charging. The state only proved that a case was open. We then checked every fixed sentence on all five screens and changed about 20 that claimed more than the readings show. *Now* a station is called faulty only while its newest reading shows a fault.
+
+**Questions a judge might ask**
+1. *Are the places real?* No. The stations, drivers and distances are made up, and the map says so.
+2. *Why can the technician not close the case?* Because "fixed" is a claim, whoever says it. The readings are the proof.
+3. *What if no technician is free?* Operations shows that case at the top as urgent, with how long it has waited. The danger message says "We are arranging a technician", which is true either way.
+
+## T12: Power cuts, and ready for live use
+
+**What it does.** When a station goes silent or loses its supply, the app asks the partner "Is the power back?" before it sends anyone. The live site keeps every session in a database, and says "try again" if that database is gone.
+
+**Why it is built this way.**
+- A power cut often takes the router down too. Silence alone does not prove that a visit is needed.
+- A tripped switch at the station looks the same as an area power cut in the readings. So the app also asks about the neighbours.
+- Two messages in a row without an answer send a technician, so a station is not forgotten.
+- If the database is down, the app never carries on from memory. On a serverless host each server has its own memory, and a visitor's case would vanish without a word.
+- Screens ask for news every 1.5 seconds while something is open and every 10 seconds when calm. They stop when hidden or untouched for 5 minutes, so a forgotten tab does not keep the free database awake.
+
+**Worked example.** The supply goes. After 10 simulated minutes the phone asks "Is the power back?" The partner says No, then says that the neighbours have power. So the problem is at the station, and a technician is sent. If the neighbours are dark too, the app waits and asks again every 10 minutes.
+
+**What independent testing caught.** All three bugs below had passed the builders' own tests, and one reviewer had approved the code each time.
+1. A tripped station could wait for ever. The partner truthfully said "No, the power is not back", and the app took that as an area power cut. *Now* it asks about the neighbours.
+2. A power cut could hide a failed repair. If the power went while a repair was being checked, a failure afterwards was not counted, and the partner was offered the same swap again. *Now* the case remembers which repair was interrupted.
+3. A danger reported while the database was down was forgotten when it came back: the advice and the 112 button disappeared, and no technician was sent. *Now* the advice stays, and the phone sends the report again until the server has it. A repeated command is never applied twice.
+
+**Questions a judge might ask**
+1. *What if the partner closes the app?* Then nothing runs. This demo works only while a screen is open. A real service needs a background job and an SMS or a phone call. It is the first item in the README's known limits.
+2. *Can this send a technician for a real area power cut?* Yes, if the partner does not answer two messages in a row. We prefer one visit too many to a station nobody looks at.
+3. *Where was it wrong live?* Before the database, about half of the requests lost their session when several people used the site at once. In the first check with the database, 0 of 100 did.
