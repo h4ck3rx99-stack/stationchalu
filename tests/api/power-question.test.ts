@@ -3,7 +3,7 @@ import type { Db } from "../../lib/db";
 import type { AppState, CaseStateView } from "../../lib/engine";
 import { POWER_ANSWER_REAL_MS } from "../../lib/engine/power";
 import { answerPower, handsTask, phoneScreen } from "../../lib/client/view";
-import { Browser, MINUTE, SECOND, later, powerCut, startServer, stopServer, theCase } from "./helpers";
+import { Browser, MINUTE, SECOND, answerAboutPower, later, powerCut, startServer, stopServer, theCase } from "./helpers";
 
 let db: Db;
 beforeAll(async () => {
@@ -34,9 +34,11 @@ describe.each([1, 10, 60])("a wait for power without readings, at x%i", (speed) 
     return { b, state: await untilAsked(b) };
   };
 
-  it("with readings, nobody is asked and no technician is sent, however long it lasts", async () => {
+  it("with readings, it is asked every 10 minutes, and no technician is sent while the partner says it is dark", async () => {
     const b = await powerCut(speed, false);
-    const state = await pass(b, 60);
+    const { state, asked: topics } = await answerAboutPower(b, 65);
+    // Half an hour after "the neighbours are dark too", that is asked again as well.
+    expect(topics).toEqual(["power", "power", "power", "neighbours", "power", "power", "power", "neighbours"]);
     expect(state).toMatchObject({ jobCards: [], cases: [{ state: "WAITING_POWER", power: { question: null, waitingFor: "power" } }] });
   });
 

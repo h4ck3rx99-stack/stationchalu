@@ -4,7 +4,7 @@ import { CHECK_IDS, type CheckId } from "../../core/types";
 import type { Db } from "../../lib/db";
 import type { AppState } from "../../lib/engine";
 import { answerPower, phoneScreen } from "../../lib/client/view";
-import { Browser, MINUTE, SECOND, followTheScreens, honestAnswer, later, startServer, stopServer, theCase } from "./helpers";
+import { Browser, MINUTE, SECOND, answerAboutPower, followTheScreens, honestAnswer, later, startServer, stopServer, theCase } from "./helpers";
 
 let db: Db;
 beforeAll(async () => {
@@ -46,8 +46,9 @@ async function expectWaiting(b: Browser, story: string): Promise<void> {
   expect(view, story).toMatchObject({ state: "WAITING_POWER", currentCheck: null, partnerFix: null, questionId: null, failedFixes: [], lastFailure: null });
   expect(view.ranking[0].causeId, story).toBe("C1");
   expect(phoneScreen(view)).toBe("waiting_power");
-  // Nobody goes, however long it lasts, and the log never says so.
-  const long = await b.watch(12 * MINUTE);
+  // Nobody goes, however long it lasts, while the partner says that it is dark. The log never says so either.
+  const { state: long, asked } = await answerAboutPower(b, 35);
+  expect(asked, story).toEqual(["power", "neighbours", "power", "power"]);
   expect(long.jobCards, story).toEqual([]);
   expect(theCase(long), story).toMatchObject({ state: "WAITING_POWER", failedFixes: [] });
   expect(texts(long), story).not.toMatch(/a technician is needed/);
@@ -77,7 +78,8 @@ describe("a power cut that starts while something is open sends nobody and blame
     const b = await reach("C5", [], () => true);
     if (b === null) throw new Error("no case");
     await b.do({ type: "inject_fault", causeId: "C1" });
-    const state = await b.watch(12 * MINUTE);
+    // After 10 minutes it would be asked again, because without supply nothing but its answer moves it on.
+    const state = await b.watch(9 * MINUTE);
     expect(theCase(state).currentCheck?.id).toBe("clear_vents");
     expect(state.jobCards).toEqual([]);
     const next = await b.do({ type: "answer_check", checkId: "clear_vents", answer: "were_clear" });
@@ -122,7 +124,7 @@ describe("a power cut that starts while something is open sends nobody and blame
     await b.do({ type: "repair", faultId: "fault-1" });
     expect(theCase(await b.do({ type: "sign_off" })).state).toBe("VERIFYING");
     await b.do({ type: "inject_fault", causeId: "C1" });
-    const state = await b.watch(12 * MINUTE);
+    const { state } = await answerAboutPower(b, 35);
     expect(theCase(state)).toMatchObject({ state: "WAITING_POWER", failedFixes: [] });
     expect(state.jobCards).toHaveLength(1);
   });
@@ -219,21 +221,23 @@ describe("no supply, and nobody has said whether the area is dark", () => {
     expect(texts(sent)).toContain("but the station still has no supply");
   });
 
-  it("no: the area is dark, so nobody is asked again while the readings show it", async () => {
+  it.each(["no", "not_sure"])("%s: that may mean the station, so the neighbours are asked about at once, in stored words", async (answer) => {
     const { b, state } = await tripped();
-    await b.do(answerPower(theCase(state), "no"));
-    const after = await b.watch(25 * MINUTE);
-    expect(theCase(after)).toMatchObject({ state: "WAITING_POWER", power: { question: null } });
-    expect(after.jobCards).toEqual([]);
+    const next = theCase(await b.do(answerPower(theCase(state), answer)));
+    expect(next).toMatchObject({ state: "WAITING_POWER", power: { question: { about: "neighbours" } } });
+    expect(next.power?.question?.questionId).not.toBe(theCase(state).power?.question?.questionId);
+    expect(phoneScreen(next)).toBe("power_question");
+    expect(await b.send({ type: "say_fixed" })).toMatchObject({ ok: false, error: { code: "neighbour_question_open" } });
   });
 
-  it("no answer: nobody is sent, and it is asked again later", async () => {
+  it("a danger comes before the question about the neighbours, and the wait goes on after it", async () => {
     const { b, state } = await tripped();
-    const first = theCase(state).power?.question?.questionId;
-    const quiet = await b.watch(5 * MINUTE);
-    expect(theCase(quiet).power?.question).toBeNull();
-    const again = await b.watch(8 * MINUTE, (each) => theCase(each).power?.question != null);
-    expect(theCase(again).power?.question?.questionId).not.toBe(first);
-    expect((await b.watch(20 * MINUTE)).jobCards).toEqual([]);
+    await b.do(answerPower(theCase(state), "no"));
+    expect(theCase(await b.do({ type: "report", text: "batti jal rahi hai" })).power?.question).toBeNull();
+    later(10 * SECOND);
+    await b.do({ type: "answer_hazard_question", answer: "no" });
+    const again = await b.watch(11 * MINUTE, (each) => theCase(each).power?.question != null);
+    expect(theCase(again).power?.question).not.toBeNull();
+    expect(again.jobCards).toEqual([]);
   });
 });

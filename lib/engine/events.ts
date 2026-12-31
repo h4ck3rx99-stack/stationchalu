@@ -34,7 +34,7 @@ export interface SwapComparedEvent {
   readonly outcome: SwapOutcome;
 }
 
-/** "Is the power back?" was sent to the partner, during a wait for power without readings. */
+/** A question about the power was sent to the partner, during a wait for power. */
 export interface PowerQuestionAskedEvent {
   readonly type: "power_question_asked";
   readonly seq: number;
@@ -46,7 +46,11 @@ export interface PowerQuestionAskedEvent {
   readonly deadlineServerTime: number;
   /** `unconfirmed`: the readings show no supply, but nobody has said that the area is dark too. */
   readonly why: "silent" | "unconfirmed";
+  /** Whether it is back, or whether the neighbours have it. Absent in older logs: whether it is back. */
+  readonly about?: PowerTopic;
 }
+
+export type PowerTopic = "power" | "neighbours";
 
 /** The partner did something while we waited for an answer, so they are there and get the whole time again. */
 export interface PartnerSeenEvent {
@@ -82,6 +86,8 @@ export interface PowerQuestionClosedEvent {
   readonly sessionId: string;
   readonly caseId: string;
   readonly outcome: PowerQuestionOutcome;
+  /** What had been asked. Absent in older logs: whether the power is back. */
+  readonly about?: PowerTopic;
   /** What the partner typed, if they typed the answer. */
   readonly text: string | null;
 }

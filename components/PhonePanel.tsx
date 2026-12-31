@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CHECKS } from "../core/safety/checks";
 import { FALLBACK_ACKNOWLEDGEMENTS, FALLBACK_GREETINGS, HAZARD_TECHNICIAN, HAZARD_TECHNICIAN_HERE, POWER_QUESTION, hazardMessage, hazardQuestionSpeech } from "../core/safety/templates";
 import { NOT_SURE_ANSWER, type CheckDefinition } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
@@ -189,6 +190,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const dangerTechnician = onSite ? HAZARD_TECHNICIAN_HERE : HAZARD_TECHNICIAN;
   const dangerMessage = hazardMessage(dangerTechnician);
   const isDanger = isDangerScreen(screen);
+  const powerQuestion: Question = view?.power?.question?.about === "neighbours" ? CHECKS.check_neighbour_power : POWER_QUESTION;
   const canSayFixed = ["check", "fix", "please_wait", "power_question", "waiting_power", "technician"].includes(screen);
 
   // The big refusal also stays long enough to be read.
@@ -214,7 +216,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
     screen === "hazard_question" ? hazardQuestionSpeech(lang)
       : screen === "hazard" ? dangerMessage[lang]
         : overlay !== null ? `${PHONE[overlay.past ? "wasNotFixed" : "notFixed"][lang]}। ${reasonWords(overlay.reason)[lang]} ${PHONE.notFixedWhy[lang]}`
-          : screen === "power_question" && view ? checkSpeech(POWER_QUESTION, view, lang)
+          : screen === "power_question" && view ? checkSpeech(powerQuestion, view, lang)
           : check && view ? checkSpeech(check, view, lang)
             : screen === "verifying" ? `${view?.checklist?.actions[0]?.text[lang] ?? PHONE.checking[lang]} ${PHONE.checkingWhy[lang]}`
               : message !== null ? `${message.title[lang]} ${message.why[lang]}`
@@ -253,7 +255,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
                 onAnswer={(answer) => act(answerCheck(view, check.id, answer))} />
             )}
             {screen === "power_question" && view !== null && (
-              <Check check={POWER_QUESTION} view={view} lang={lang} heading={PHONE.answerNow} news={news}
+              <Check check={powerQuestion} view={view} lang={lang} heading={PHONE.answerNow} news={news}
                 onAnswer={(answer) => act(answerPower(view, answer))} />
             )}
             {screen === "verifying" && view !== null && <Verifying view={view} lang={lang} news={news} />}
