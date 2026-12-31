@@ -8,9 +8,11 @@ export const SESSION_COOKIE = "stationchalu_session";
 /** The code for a missing or silent database. The screens know it. */
 export const DATA_UNREACHABLE = "data_unreachable";
 const MAX_BODY_BYTES = 8_000;
-const NOTHING_ASKED = { command: null, words: null, cameBack: false } as const;
+const NOTHING_ASKED = { command: null, words: null, cameBack: false, commandId: null } as const;
 /** Sent by a screen with its first request after a pause. */
 export const CAME_BACK_HEADER = "X-Came-Back";
+/** The phone names every command, and uses the name again when it sends the same one again. */
+export const COMMAND_ID_HEADER = "X-Command-Id";
 const cameBack = (request: Request): boolean => request.headers.get(CAME_BACK_HEADER) === "1";
 
 export interface ApiError {
@@ -26,6 +28,8 @@ export interface CommandReply {
   readonly reason: Reason | null;
   readonly error: ApiError | null;
   readonly state: AppState;
+  /** True if this very command had been saved before. Nothing was done again. */
+  readonly repeated: boolean;
 }
 
 const HEADERS = { "Cache-Control": "private, no-cache", Vary: "Cookie" } as const;
@@ -115,10 +119,10 @@ async function readBody(request: Request): Promise<{ text: string; cut: boolean 
  * Refuses a request that holds no valid command. If it speaks of a danger, that
  * is recorded all the same, and the answer shows it.
  */
-async function failWithWords(id: string | null, words: HazardWords | null, status: number, code: string, message: string): Promise<Response> {
+async function failWithWords(id: string | null, words: HazardWords | null, status: number, code: string, message: string, commandId: string | null): Promise<Response> {
   if (words === null) return fail(status, code, message);
-  const response = await withSession(id, { ...NOTHING_ASKED, words }, async (view) => {
-    const reply: CommandReply = { ok: false, notice: null, reason: null, error: { code, message }, state: await view.state() };
+  const response = await withSession(id, { ...NOTHING_ASKED, words, commandId }, async (view, _outcome, repeated) => {
+    const reply: CommandReply = { ok: false, notice: null, reason: null, error: { code, message }, state: await view.state(), repeated };
     return Response.json(reply, { status, headers: { ...HEADERS, ETag: view.etag } });
   });
   return response ?? fail(status, code, message);
@@ -132,14 +136,15 @@ export function handleCommand(request: Request): Promise<Response> {
       return fail(415, "not_json", "Send the command as application/json.");
     }
     const id = sessionId(request);
+    const commandId = request.headers.get(COMMAND_ID_HEADER);
     const { text, cut } = await readBody(request);
     danger = wordsInBrokenBody(text) !== null;
-    if (cut) return failWithWords(id, wordsInBrokenBody(text), 413, "too_long", "The command is too long.");
+    if (cut) return failWithWords(id, wordsInBrokenBody(text), 413, "too_long", "The command is too long.", commandId);
     let body: unknown;
     try {
       body = JSON.parse(text);
     } catch {
-      return failWithWords(id, wordsInBrokenBody(text), 400, "bad_json", "The body is not valid JSON.");
+      return failWithWords(id, wordsInBrokenBody(text), 400, "bad_json", "The body is not valid JSON.", commandId);
     }
     // Before anything can refuse the command.
     const words = wordsInBody(body);
@@ -147,12 +152,12 @@ export function handleCommand(request: Request): Promise<Response> {
     // Also for a visitor without a session: "load the page again" would not help while there is no data.
     await getDb();
     const parsed = parseCommand(body);
-    if (!parsed.ok) return failWithWords(id, words, 400, "bad_command", parsed.message);
+    if (!parsed.ok) return failWithWords(id, words, 400, "bad_command", parsed.message, commandId);
     const { command } = parsed;
 
     if (command.type === "reset_session") {
       const response = await openNew(async (view) => {
-        const reply: CommandReply = { ok: true, notice: null, reason: null, error: null, state: await view.state() };
+        const reply: CommandReply = { ok: true, notice: null, reason: null, error: null, state: await view.state(), repeated: false };
         return Response.json(reply, { headers: { ...HEADERS, ETag: view.etag } });
       });
       // Only after the new one is there, so that a refusal does not lose the old one.
@@ -160,7 +165,7 @@ export function handleCommand(request: Request): Promise<Response> {
       return response;
     }
 
-    const response = await withSession(id, { command, words, cameBack: cameBack(request) }, async (view, outcome) => {
+    const response = await withSession(id, { command, words, cameBack: cameBack(request), commandId }, async (view, outcome, repeated) => {
       const refused = outcome !== null && !outcome.ok;
       const reply: CommandReply = {
         ok: !refused,
@@ -168,6 +173,7 @@ export function handleCommand(request: Request): Promise<Response> {
         reason: outcome === null ? null : outcome.ok ? outcome.notice : outcome.reason,
         error: refused ? { code: outcome.code, message: outcome.message } : null,
         state: await view.state(),
+        repeated,
       };
       return Response.json(reply, { status: refused ? 409 : 200, headers: { ...HEADERS, ETag: view.etag } });
     });
