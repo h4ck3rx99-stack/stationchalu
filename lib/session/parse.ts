@@ -61,6 +61,8 @@ class Fields {
 
 const slot = (fields: Fields): SlotNumber => fields.oneOf("slot", SLOT_NUMBERS);
 const optionalSlot = (fields: Fields, name = "slot"): SlotNumber | null => fields.optionalOneOf(name, SLOT_NUMBERS);
+/** Any short text: one that names no open question is refused later, except for a danger answer. */
+const questionId = (fields: Fields): string | null => fields.optionalText("questionId", MAX_ID_LENGTH);
 const caseId = (fields: Fields): string | null => fields.optionalText("caseId", MAX_ID_LENGTH);
 
 const READERS: Readonly<Record<ApiCommand["type"], (fields: Fields) => ApiCommand>> = {
@@ -76,12 +78,14 @@ const READERS: Readonly<Record<ApiCommand["type"], (fields: Fields) => ApiComman
       checkId,
       answer: f.oneOf("answer", CHECKS[checkId].answers.map((option) => option.id)),
       detail: f.optionalText("detail", MAX_TEXT_LENGTH),
+      questionId: questionId(f),
     };
   },
   answer_hazard_question: (f) => ({
     type: "answer_hazard_question",
     caseId: caseId(f),
     answer: f.oneOf<string>("answer", [...HAZARD_ANSWERS, ...HAZARD_ITEMS].map((each) => each.id)),
+    questionId: questionId(f),
   }),
   say_fixed: (f) => ({ type: "say_fixed", caseId: caseId(f) }),
   request_technician: (f) => ({ type: "request_technician", caseId: caseId(f) }),

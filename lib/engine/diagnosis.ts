@@ -4,6 +4,7 @@
  * `diagnosisHistory`, the comparison in `compareSwap` and the decision in
  * `nextStep`.
  */
+import { createHash } from "node:crypto";
 import { causeFromReason, type CaseView } from "../../core/case";
 import { CANNOT_VERIFY } from "../../core/case/rules";
 import {
@@ -298,6 +299,38 @@ export async function ifAllowed(world: World, view: CaseView, id: CheckId): Prom
 export function pendingCheck(view: CaseView): CheckId | null {
   if (view.state !== "DIAGNOSING") return null;
   return view.checks.find((check) => check.round === view.round && check.answer === null)?.checkId ?? null;
+}
+
+/**
+ * Names the check or fix step that is open now: the event that opened it. The
+ * same check asked again is another question, with another id.
+ */
+export function openQuestion(world: World, view: CaseView): string | null {
+  if (view.state === "PARTNER_FIX") {
+    const began = stateChanges(view).findLast((change) => change.to === "PARTNER_FIX")?.seq ?? null;
+    return fixCheck(view.actingCause) === null ? null : questionId(world, began);
+  }
+  return pendingCheck(view) === null ? null : questionId(world, lastEvent(view, "check_requested"));
+}
+
+/** Names the open danger question in the same way. */
+export function openDangerQuestion(world: World, view: CaseView): string | null {
+  return view.hazardStatus === "asking" ? questionId(world, lastEvent(view, "hazard_question_asked")) : null;
+}
+
+/**
+ * Event numbers start again after a reset, but the seed of the session is new
+ * and random. Together they never name two questions. Hashed, so that the id
+ * gives neither away.
+ */
+function questionId(world: World, seq: number | null): string | null {
+  if (seq === null) return null;
+  const start = world.events.find((event) => event.type === "session_started");
+  return createHash("sha256").update(`${start?.seed}:${seq}`).digest("hex").slice(0, 16);
+}
+
+function lastEvent(view: CaseView, type: "check_requested" | "hazard_question_asked"): number | null {
+  return view.timeline.findLast(({ event, accepted }) => accepted && event.type === type)?.event.seq ?? null;
 }
 
 /**
