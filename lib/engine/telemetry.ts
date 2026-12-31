@@ -5,6 +5,22 @@ import type { SimTime, StationEvent, StationReading, TelemetrySource } from "../
 const MAX_KEPT = 3_000;
 
 /**
+ * What the simulator reacts to. The rest of a log, such as reports and checks,
+ * changes no reading, but would be replayed for every single one.
+ */
+const STATION_EVENTS: readonly StationEvent["type"][] = [
+  "session_started",
+  "fault_injected",
+  "fault_repaired",
+  "battery_placed",
+  "battery_removed",
+  "battery_taken_out_of_service",
+  "connector_reseated",
+  "vents_cleared",
+];
+const changesStation = (event: StationEvent): boolean => STATION_EVENTS.includes(event.type);
+
+/**
  * The simulated telemetry, remembering what it has already computed. A reading
  * depends only on events up to its own time, so it stays valid until an event
  * with the same or an earlier time is added.
@@ -19,19 +35,20 @@ export class CachedTelemetry implements TelemetrySource {
     private readonly shared: CachedTelemetry | null = null,
     private readonly sharedBefore: SimTime = -Infinity,
   ) {
-    this.events = events;
+    this.events = events.filter(changesStation);
   }
 
-  /** Call with the log as loaded. It must begin with the events this source already has. */
-  load(events: readonly StationEvent[]): void {
-    const added = events.slice(this.events.length);
-    this.update(events, Math.min(Infinity, ...added.map((event) => event.simTime)));
-  }
-
-  /** Call after every append, with the time of the earliest new event. */
-  update(events: readonly StationEvent[], changedFrom: SimTime): void {
-    this.events = events;
-    for (const [key, reading] of this.kept) if (reading.readAt >= changedFrom) this.kept.delete(key);
+  /**
+   * Call with the whole log whenever it has grown, or lost events at its end.
+   * Readings from before the first difference are kept.
+   */
+  update(events: readonly StationEvent[]): void {
+    const before = this.events;
+    this.events = events.filter(changesStation);
+    const same = Math.min(before.length, this.events.length);
+    const changed = [...before.slice(same), ...this.events.slice(same)].map((event) => event.simTime);
+    const from = Math.min(Infinity, ...changed);
+    for (const [key, reading] of this.kept) if (reading.readAt >= from) this.kept.delete(key);
   }
 
   private at(stationId: string, time: SimTime): StationReading {

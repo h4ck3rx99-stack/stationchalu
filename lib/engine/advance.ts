@@ -3,7 +3,8 @@
  * brings the session up to date. Every rule looks at the log to see if its work
  * is done already, so running this again changes nothing.
  */
-import { reportFailure, transition, type CaseView, type Command, type TransitionResult } from "../../core/case";
+import { causeReason } from "../../core/case/rules";
+import { causeFromReason, reportFailure, transition, type CaseView, type Command, type TransitionResult } from "../../core/case";
 import { choose } from "../../core/dispatch/choose";
 import { physicalView } from "../../core/sim";
 import { hazardFromReading } from "../../core/safety";
@@ -41,17 +42,24 @@ const SILENT_FOR_MS = 10 * 60_000;
 /** Far more than any real chain of events. Reaching it means a rule repeats itself. */
 const MAX_STEPS = 60;
 
-/** Runs a state machine command and adds its events. */
-export function run(world: World, view: CaseView, body: CommandBody): TransitionResult {
+/** For the log: nobody new is called, the one who is here goes on, so that a sign-off is possible. */
+const TAKES_OVER = "the technician is already here and takes over.";
+
+/** Runs a state machine command and adds its events. `why` replaces the general reason for a move. */
+export function run(world: World, view: CaseView, body: CommandBody, why?: string): TransitionResult {
   const result = transition(view, { ...body, now: world.now } as Command);
   if (!result.ok) return result;
   world.append(
-    result.events.map((event) =>
+    result.events.map((event) => {
       // A person answers in real time, so a fast clock must not shorten their 30 seconds.
-      event.type === "hazard_question_asked"
-        ? { ...event, deadlineSimTime: world.now + THRESHOLDS.hazardQuestionTimeoutMs * world.clock.speed }
-        : event,
-    ),
+      if (event.type === "hazard_question_asked") {
+        return { ...event, deadlineSimTime: world.now + THRESHOLDS.hazardQuestionTimeoutMs * world.clock.speed };
+      }
+      // The cause stays at the start, where core/case looks for it.
+      return event.type === "case_state_changed" && why !== undefined
+        ? { ...event, reason: causeReason(causeFromReason(event.reason), why) }
+        : event;
+    }),
   );
   return result;
 }
@@ -252,6 +260,11 @@ const caseSteps: Rule = async (world) => {
         break;
       case "DIAGNOSING": {
         if (paused) break;
+        if (activeJob(world, view)?.status === "on_site") {
+          const causeId = (await ranking(world, view))[0]?.causeId ?? null;
+          if (run(world, view, { type: "act", causeId, route: "TECHNICIAN" }, TAKES_OVER).ok) return true;
+          break;
+        }
         const step = await nextStep(world, view);
         if (step.type === "wait") break;
         const body: CommandBody =
