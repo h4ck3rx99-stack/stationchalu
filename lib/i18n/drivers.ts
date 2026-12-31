@@ -11,7 +11,7 @@ const WHY_UNSERVED: Readonly<Record<UnservedReason, Words>> = {
   no_station_in_range: { hi: "पहुंच में कोई खुला स्टेशन नहीं मिला।", en: "No open station was within range." },
   no_charged_stock: { hi: "पहुंच के किसी खुले स्टेशन में चार्ज बैटरी खाली नहीं मिली।", en: "No open station within range had a charged battery to spare." },
   queue_full: { hi: "पहुंच के स्टेशनों पर कतार बहुत लंबी थी।", en: "The queues at the stations within range were full." },
-  station_blocked: { hi: "पहुंच का हर स्टेशन बंद था।", en: "Every station within range was closed." },
+  station_blocked: { hi: "सुरक्षित पहुंच में कोई खुला स्टेशन नहीं था। जो पहुंच में था, वह बंद था।", en: "No open station was in safe range. What was in range was closed." },
   range_reserve: { hi: "अगला खुला स्टेशन सिर्फ़ सुरक्षित रिज़र्व खर्च करके मिलता।", en: "The next open station could only be reached on the safety reserve." },
 };
 const MUST_CALL: Words = { hi: "ऑपरेशंस को इस ड्राइवर को कॉल करना होगा।", en: "Operations must call this driver." };

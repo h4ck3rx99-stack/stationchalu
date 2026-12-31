@@ -139,6 +139,8 @@ export interface CaseStateView {
   readonly jobCardId: string | null;
   /** True while a technician is needed and none is free. Operations must act. */
   readonly noTechnicianFree: boolean;
+  /** Simulated time since when, or null while nobody is missing. */
+  readonly noTechnicianSince: number | null;
   readonly timeline: readonly TimelineState[];
 }
 
@@ -304,6 +306,17 @@ function checksDone(view: CaseView): CheckRecord[] {
   );
 }
 
+/** When the case last came to need a technician. A danger in the middle of the wait does not start it again. */
+function neededSince(view: CaseView): number {
+  let since = view.lastEventAt;
+  for (const { from, to, simTime } of stateChanges(view).toReversed()) {
+    if (to !== "TECHNICIAN" && to !== "HAZARD") break;
+    since = simTime;
+    if (from !== "TECHNICIAN" && from !== "HAZARD") break;
+  }
+  return since;
+}
+
 async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
   const paused = stationPaused(world);
   const pending = pendingCheck(view);
@@ -351,6 +364,7 @@ async function caseState(world: World, view: CaseView): Promise<CaseStateView> {
       : failedGate?.type === "gate_result" ? resultReason(failedGate.result) : null,
     jobCardId: jobs(world).findLast((job) => job.caseId === view.caseId)?.jobCardId ?? null,
     noTechnicianFree: needsTechnician,
+    noTechnicianSince: needsTechnician ? neededSince(view) : null,
     timeline: timeline(world, view),
   };
 }

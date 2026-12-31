@@ -85,7 +85,8 @@ test("rerouted drivers are on the map and in the list, and the danger is on top"
   await expectScreen(page, "check");
   await settled(page);
   await button(page, HI.callTechnician).click();
-  await expect(ops.getByTestId("ops-case-1")).toContainText("Technician 1 is on the way");
+  // With nothing open, a screen asks every 10 seconds only.
+  await expect(ops.getByTestId("ops-case-1")).toContainText("Technician 1 is on the way", { timeout: 15_000 });
   for (const driver of ["a", "b"]) {
     const line = ops.getByTestId(`driver-sim-driver-${driver}`);
     await expect(line).toHaveAttribute("data-status", "rerouted");
@@ -238,5 +239,24 @@ test("a report alone is an open case, not a fault, in the list and on the map", 
   await expect(ops.getByTestId("station-line")).toHaveText("Open case");
   await expect(ops.getByTestId("map-sim-station-1")).toContainText("Open case");
   await expect(ops.getByTestId("stock")).not.toContainText(/fault/i);
+  await expectAccessible(ops);
+});
+
+test("a case that nobody comes to stands above everything, also above a danger with a technician", async ({ page }) => {
+  await open(page);
+  // A case each for the four technicians, then one more.
+  for (const slot of [1, 2, 4, 5, 7]) {
+    await page.request.post("/api/command", { data: { type: "report", text: slot === 1 ? "dhuan nikal raha hai" : "charge nahi ho rahi", slot } });
+    if (slot !== 1) {
+      const { cases } = (await (await page.request.get("/api/state")).json()) as { cases: { id: string; affectedSlots: number[] }[] };
+      const caseId = cases.find((each) => each.affectedSlots.includes(slot))?.id;
+      await page.request.post("/api/command", { data: { type: "request_technician", caseId } });
+    }
+  }
+  const ops = await also(page, "/operations", LAPTOP);
+  const first = ops.getByTestId("open-cases").getByRole("listitem").first();
+  await expect(first).toHaveAttribute("data-urgent", "true");
+  await expect(first.getByTestId("urgent")).toContainText(/Urgent: no technician assigned\s*waiting \d:\d\d:\d\d/);
+  await expect(ops.getByTestId("urgent")).toHaveCount(1);
   await expectAccessible(ops);
 });

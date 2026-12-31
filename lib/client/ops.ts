@@ -70,11 +70,14 @@ export function checkLines(card: JobCard): CheckLine[] {
   });
 }
 
-/** Open cases: a danger first, then the one that has waited longest. */
+/** Needs a technician, and none is free. While the partner is still being asked about a danger, nobody is sent yet. */
+export const isUrgent = (view: CaseStateView): boolean => view.noTechnicianFree && view.hazard.status !== "asking";
+
+/** Open cases: first those that nobody comes to, then a danger, then the one that has waited longest. */
 export function openCases(state: AppState): readonly CaseStateView[] {
   return state.cases
     .filter((view) => view.state !== "CLOSED")
-    .sort((a, b) => Number(isDanger(b)) - Number(isDanger(a)) || a.openedAt - b.openedAt);
+    .sort((a, b) => Number(isUrgent(b)) - Number(isUrgent(a)) || Number(isDanger(b)) - Number(isDanger(a)) || a.openedAt - b.openedAt);
 }
 
 /**
