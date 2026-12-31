@@ -85,7 +85,7 @@ function Notices({ snapshot, old, onReset, onAwayRead }: { snapshot: Snapshot; o
     );
   }
   if (snapshot.waking && state !== null) return <Waking seen={seen} />;
-  if (snapshot.away !== null && !snapshot.danger) return <Away changes={snapshot.away} onClose={onAwayRead} />;
+  if (snapshot.away !== null && snapshot.danger === null) return <Away changes={snapshot.away} onClose={onAwayRead} />;
   if (seen !== null) {
     return <p role="status" className="flex items-center justify-center gap-2 bg-unknown px-3 py-1.5 font-semibold text-white"><WaitIcon className="size-5" />{seen}</p>;
   }
@@ -121,7 +121,7 @@ export function Shell({ here, store, snapshot, old, center, below, children }: {
           <Notices snapshot={snapshot} old={old} onReset={() => void store.send({ type: "reset_session" })} onAwayRead={store.dismissAway} />
         </div>
         {/* The advice for a danger is on the page: this one makes room and covers none of it. */}
-        {snapshot.away !== null && snapshot.danger && !snapshot.paused && snapshot.link !== "unreachable" && <Away changes={snapshot.away} onClose={store.dismissAway} />}
+        {snapshot.away !== null && snapshot.danger !== null && !snapshot.paused && snapshot.link !== "unreachable" && <Away changes={snapshot.away} onClose={store.dismissAway} />}
         {below}
         {snapshot.link === "unreachable" && <Outage danger={snapshot.danger} retrying={snapshot.retrying} onRetry={store.retry} />}
         {state === null ? snapshot.link !== "unreachable" && (

@@ -13,7 +13,7 @@ class Page extends EventTarget {
 }
 let page: Page;
 let screen: EventTarget;
-let calls: { path: string; at: number }[];
+let calls: { path: string; at: number; cameBack: boolean }[];
 /** What the server does with a request. */
 let serve: (path: string, init: RequestInit) => Promise<Response>;
 let calm: AppState;
@@ -52,7 +52,7 @@ beforeEach(() => {
   calls = [];
   stores = [];
   vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
-    calls.push({ path, at: Date.now() });
+    calls.push({ path, at: Date.now(), cameBack: new Headers(init.headers).get("X-Came-Back") === "1" });
     return serve(path, init);
   });
   serve = answer(calm);
@@ -242,15 +242,15 @@ describe("when the data cannot be reached", () => {
     serve = answer(danger);
     const { now } = start();
     await pass(10);
-    expect(now().danger).toBe(true);
+    expect(now().danger).toBe("arranging");
     serve = down;
     const reloaded = start();
     await pass(WAKE_MS + 1_100);
-    expect(reloaded.now()).toMatchObject({ state: null, link: "unreachable", danger: true });
+    expect(reloaded.now()).toMatchObject({ state: null, link: "unreachable", danger: "arranging" });
     serve = answer(calm);
     reloaded.store.retry();
     await pass(1);
-    expect(reloaded.now().danger).toBe(false);
+    expect(reloaded.now().danger).toBeNull();
   });
 
   it("gives advice for a danger that was reported when nobody could write it down", async () => {
@@ -260,11 +260,50 @@ describe("when the data cannot be reached", () => {
     const sent = store.tap({ type: "report", text: "smoke" });
     await pass(1);
     expect(await sent).toMatchObject({ ok: false, error: { code: "data_unreachable" } });
-    expect(now()).toMatchObject({ link: "unreachable", danger: true });
+    expect(now()).toMatchObject({ link: "unreachable", danger: "unsaved" });
+    // Also over a reload: nobody has been told, so no technician may be promised.
+    serve = down;
+    const reloaded = start();
+    await pass(1);
+    expect(reloaded.now().danger).toBe("unsaved");
+  });
+
+  it("knows from the last state that the technician is there", async () => {
+    serve = answer({ ...danger, jobCards: danger.jobCards.map((card) => ({ ...card, status: "on_site" as const })) });
+    const { now } = start();
+    await pass(10);
+    expect(now().danger).toBe("here");
   });
 });
 
 describe("coming back", () => {
+  it("tells the server with its first request, until a state has arrived, and not after that", async () => {
+    serve = answer(busy);
+    start();
+    await pass(10 * POLL_MS);
+    expect(calls.map((each) => each.cameBack)).toEqual([true, ...calls.slice(1).map(() => false)]);
+    for (const back of [() => show("visible"), () => touch()]) {
+      if (back.toString().includes("visible")) show("hidden");
+      await pass(PAUSE_AFTER_MS + 100);
+      calls = [];
+      serve = down;
+      back();
+      await pass(1_100);
+      serve = answer(busy);
+      await pass(1_100 + 2 * POLL_MS);
+      expect(calls.map((each) => each.cameBack)).toEqual([true, true, true, ...calls.slice(3).map(() => false)]);
+      expect(calls.length).toBeGreaterThan(3);
+    }
+  });
+  it("tells it with a command too, if that comes first", async () => {
+    const { store } = start();
+    await pass(PAUSE_AFTER_MS + 100);
+    calls = [];
+    void store.tap({ type: "say_fixed" });
+    expect(calls).toEqual([]);
+    await pass(1);
+    expect(calls[0]).toMatchObject({ path: "/api/command", cameBack: true });
+  });
   it("says what happened to the cases, once", async () => {
     const { store, now } = start();
     await pass(PAUSE_AFTER_MS + 100);

@@ -37,23 +37,37 @@ const AWAY_MS = 10_000;
 /** What counts as somebody being there. Not `scroll`: the page can scroll itself. */
 const SIGNS_OF_LIFE = ["pointerdown", "keydown", "wheel", "touchmove", "click", "input"] as const;
 const DATA_UNREACHABLE = "data_unreachable";
+/** Tells the server that this screen was paused, hidden or closed: what it asks could not be seen. */
+const CAME_BACK = { "X-Came-Back": "1" } as const;
 /** Remembers a danger over a reload, when no state can be loaded to show it. */
 const DANGER_KEY = "stationchalu_danger";
+/**
+ * What may be said about the technician in a danger: one is being arranged, or
+ * is there. `unsaved`: nobody could write the danger down, so nobody is coming.
+ */
+export type DangerHelp = "arranging" | "here" | "unsaved";
+const HELP: readonly string[] = ["arranging", "here", "unsaved"] satisfies DangerHelp[];
 
-function rememberDanger(danger: boolean): void {
+function rememberDanger(danger: DangerHelp | null): void {
   try {
-    if (danger) sessionStorage.setItem(DANGER_KEY, "1");
+    if (danger !== null) sessionStorage.setItem(DANGER_KEY, danger);
     else sessionStorage.removeItem(DANGER_KEY);
   } catch {
     // Storage can be blocked. Then only this page knows.
   }
 }
-function dangerRemembered(): boolean {
+function dangerRemembered(): DangerHelp | null {
   try {
-    return sessionStorage.getItem(DANGER_KEY) !== null;
+    const kept = sessionStorage.getItem(DANGER_KEY);
+    return kept !== null && HELP.includes(kept) ? (kept as DangerHelp) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+function dangerIn(state: AppState): DangerHelp | null {
+  const open = state.cases.filter(isDanger);
+  if (open.length === 0) return null;
+  return open.every((view) => state.jobCards.some((card) => card.id === view.jobCardId && card.status === "on_site")) ? "here" : "arranging";
 }
 
 /** Something is going on that a person may be waiting for. */
@@ -129,7 +143,7 @@ export interface Snapshot {
   /** Somebody asked to try again, and the answer is not there yet. */
   readonly retrying: boolean;
   /** A danger was open or reported when we last knew. */
-  readonly danger: boolean;
+  readonly danger: DangerHelp | null;
   /** What happened to the cases while nobody looked. Null when there is nothing to say. */
   readonly away: readonly Words[] | null;
   /** How long after `newsAt` the state may still pass for live. */
@@ -148,7 +162,7 @@ export interface Snapshot {
 
 const EMPTY: Snapshot = {
   state: null, link: "loading", errorCode: null, clockOffset: 0, newsAt: 0, refused: null, before: {}, sending: false,
-  waking: false, paused: false, retrying: false, danger: false, away: null, freshForMs: POLL_MS + LATE_MS,
+  waking: false, paused: false, retrying: false, danger: null, away: null, freshForMs: POLL_MS + LATE_MS,
 };
 
 /** What `send` gives back: the server's reply, or null if it could not be reached. */
@@ -170,6 +184,8 @@ export class StationStore {
   private refusals = 0;
   private bestOffset = -Infinity;
   private failures = 0;
+  /** Until a state has arrived after somebody came back. */
+  private cameBack = false;
   private lastTouch = 0;
   /** Since when we wait for the first answer after a silence, or null once it came. */
   private wakingSince: number | null = null;
@@ -199,7 +215,7 @@ export class StationStore {
     window.addEventListener("online", this.onVisible);
     window.addEventListener("offline", this.onVisible);
     for (const sign of SIGNS_OF_LIFE) window.addEventListener(sign, this.onTouch, { capture: true, passive: true });
-    if (dangerRemembered()) this.set({ danger: true });
+    this.set({ danger: dangerRemembered() });
     this.onVisible();
   }
   private stop(): void {
@@ -227,6 +243,7 @@ export class StationStore {
   private wake(): void {
     this.lastTouch = Date.now();
     this.wakingSince = Date.now();
+    this.cameBack = true;
     if (this.snapshot.paused) this.set({ paused: false });
   }
   private readonly onVisible = (): void => {
@@ -288,6 +305,7 @@ export class StationStore {
     clearTimeout(this.slowTimer);
     this.wakingSince = null;
     this.failures = 0;
+    this.cameBack = false;
     return { link: "live", errorCode: null, waking: false, retrying: false, newsAt: Date.now() };
   }
   private nextPollMs(): number {
@@ -307,7 +325,7 @@ export class StationStore {
       this.slowTimer = setTimeout(() => this.set({ waking: true }), SLOW_MS);
     }
     const answer = await request("/api/state", {
-      cache: "no-store", headers: this.etag === null ? {} : { "If-None-Match": this.etag },
+      cache: "no-store", headers: { ...(this.etag === null ? {} : { "If-None-Match": this.etag }), ...(this.cameBack ? CAME_BACK : {}) },
     }, limit, mine.signal);
     if (mine.signal.aborted) return;
     this.polling = null;
@@ -347,7 +365,7 @@ export class StationStore {
       if (changes.length > 0) away = changes;
       this.left = null;
     }
-    const danger = state.cases.some(isDanger);
+    const danger = dangerIn(state);
     rememberDanger(danger);
     const before = { ...this.snapshot.before };
     for (const view of state.cases) {
@@ -408,7 +426,7 @@ export class StationStore {
     let retry: number | null = null;
     let sent: Sent = null;
     const answer = await request("/api/command", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
+      method: "POST", headers: { "Content-Type": "application/json", ...(this.cameBack ? CAME_BACK : {}) }, body: JSON.stringify(command),
     }, TIMEOUT_MS);
     const reply = "failed" in answer ? null : (answer.body as (CommandReply & { readonly danger?: true }) | null);
     if (!("failed" in answer)) this.readClock(answer.response);
@@ -425,8 +443,9 @@ export class StationStore {
     } else if (reply === null || errorIn(reply) === DATA_UNREACHABLE) {
       // It spoke of a danger, and nobody could write that down: show what to do all the same.
       if (reply?.danger) {
-        rememberDanger(true);
-        this.set({ danger: true });
+        const danger = this.snapshot.danger ?? "unsaved";
+        rememberDanger(danger);
+        this.set({ danger });
       }
       retry = this.missed("unreachable");
       sent = { ok: false, reason: null, error: { code: DATA_UNREACHABLE, message: "" } };

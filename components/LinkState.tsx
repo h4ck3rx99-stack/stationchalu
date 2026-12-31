@@ -1,25 +1,27 @@
 import type { ReactNode } from "react";
-import { EMERGENCY_NUMBER } from "../core/safety/templates";
-import type { Snapshot } from "../lib/client/store";
+import { EMERGENCY_NUMBER, HAZARD_TECHNICIAN, HAZARD_TECHNICIAN_HERE } from "../core/safety/templates";
+import type { DangerHelp, Snapshot } from "../lib/client/store";
 import { LINK } from "../lib/i18n/link";
 import { PHONE } from "../lib/i18n/phone";
 import { wordsFor, type Words } from "../lib/i18n/reasons";
-import { CallIcon, LeaveIcon, NoTouchIcon, WaitIcon, WarningIcon } from "./icons";
+import { CallIcon, LeaveIcon, NoTouchIcon, WaitIcon, WarningIcon, WrenchIcon } from "./icons";
 
 const Both = ({ words, gap = "block" }: { words: Words; gap?: "block" | "inline" }) => (
   <><span lang="hi" className={gap}>{words.hi}</span>{" "}<span lang="en" className={gap}>{words.en}</span></>
 );
 
 /** Takes the place of the whole screen: without data, nothing on it may pass for the station as it is. */
-export function Outage({ danger, retrying, onRetry }: { danger: boolean; retrying: boolean; onRetry: () => void }) {
+export function Outage({ danger, retrying, onRetry }: { danger: DangerHelp | null; retrying: boolean; onRetry: () => void }) {
   return (
     <main data-testid="outage" className="min-h-0 flex-1 overflow-y-auto">
-      {danger && (
+      {danger !== null && (
         <section role="alert" data-testid="outage-danger" className="bg-brick p-4 text-white">
           <div className="mx-auto max-w-2xl space-y-3">
             <h2 className="flex items-center gap-2 text-2xl font-extrabold leading-tight"><WarningIcon className="size-9 shrink-0" /><span><Both words={LINK.danger} /></span></h2>
             <p className="flex items-center gap-3 text-xl font-bold leading-tight"><LeaveIcon className="size-9 shrink-0" /><span><Both words={PHONE.moveAway} /></span></p>
             <p className="flex items-center gap-3 text-xl font-bold leading-tight"><NoTouchIcon className="size-9 shrink-0" /><span><Both words={PHONE.touchNothing} /></span></p>
+            {/* Not for a danger that could not be saved: then nobody has been told. */}
+            {danger !== "unsaved" && <p className="flex items-center gap-3 text-lg font-bold leading-tight"><WrenchIcon className="size-9 shrink-0" /><span><Both words={danger === "here" ? HAZARD_TECHNICIAN_HERE : HAZARD_TECHNICIAN} /></span></p>}
             <a href={`tel:${EMERGENCY_NUMBER}`} className="flex min-h-14 items-center justify-center gap-3 rounded-md bg-white px-3 text-xl font-extrabold text-brick focus-visible:outline-white">
               <CallIcon className="size-7 shrink-0" /><span><Both words={PHONE.call} gap="inline" /></span></a>
           </div>

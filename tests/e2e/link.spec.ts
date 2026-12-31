@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { HAZARD_TECHNICIAN } from "../../core/safety/templates";
 import { HI, LAPTOP, PHONE, breakSlot, button, expectAccessible, expectNoSidewaysScroll, expectScreen, goTo, open, phone, report, settled } from "./helpers";
 
 const DOWN = { status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, notice: null, reason: null, error: { code: "data_unreachable", message: "" } }) };
@@ -38,13 +39,15 @@ test("the advice for a danger stays when the data goes, also over a reload, on e
     await databaseGone(each);
     const advice = each.getByTestId("outage-danger");
     await expect(advice).toBeVisible({ timeout: 10_000 });
-    for (const words of ["सभी लोग स्टेशन से दूर जाएं", "Move everyone away from the station", "किसी भी चीज़ को हाथ न लगाएं", "Do not touch anything"]) await expect(advice).toContainText(words);
+    for (const words of ["सभी लोग स्टेशन से दूर जाएं", "Move everyone away from the station", "किसी भी चीज़ को हाथ न लगाएं", "Do not touch anything", HAZARD_TECHNICIAN.hi, HAZARD_TECHNICIAN.en]) await expect(advice).toContainText(words);
     await expect(advice.getByRole("link")).toHaveAttribute("href", "tel:112");
     await expect(advice.getByRole("link")).toBeInViewport();
     await expectNoSidewaysScroll(each);
     await expectAccessible(each);
     await each.reload();
     await expect(advice).toBeVisible({ timeout: 15_000 });
+    await expect(advice).toContainText(HAZARD_TECHNICIAN.hi);
+    await expect(advice).toContainText(HAZARD_TECHNICIAN.en);
   }));
 });
 
