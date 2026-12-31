@@ -16,7 +16,7 @@ import {
 } from "../../core/types";
 import { failuresNow, lookAtGate, report, run } from "./advance";
 import { stillHot } from "./cooling";
-import { compareSwap, fixCheck, focusSlot, pendingCheck, ranking, stationPaused, suspectBattery } from "./diagnosis";
+import { compareSwap, fixCheck, focusSlot, openDangerQuestion, openQuestion, pendingCheck, ranking, stationPaused, suspectBattery } from "./diagnosis";
 import { faultsInPlace } from "./facts";
 import { actionsForPartner, slotTouch, technicianIsHere } from "./handling";
 import { slotInText } from "./words";
@@ -37,9 +37,11 @@ export type EngineCommand =
       readonly checkId: CheckId;
       readonly answer: string;
       readonly detail: string | null;
+      /** The `questionId` this answers, or null from a client that does not say. */
+      readonly questionId: number | null;
     }
   /** `answer` is yes, not_sure, no, or the id of an item in the list, which means yes. */
-  | { readonly type: "answer_hazard_question"; readonly caseId: string | null; readonly answer: string }
+  | { readonly type: "answer_hazard_question"; readonly caseId: string | null; readonly answer: string; readonly questionId: number | null }
   | { readonly type: "say_fixed"; readonly caseId: string | null }
   | { readonly type: "request_technician"; readonly caseId: string | null }
   | { readonly type: "technician_arrive"; readonly caseId: string | null }
@@ -93,6 +95,9 @@ function pickCase(world: World, caseId: string | null, fits: (view: CaseView) =>
   return world.openCases.findLast(fits) ?? world.openCases.at(-1);
 }
 
+/** The answer was given to another question than the one that is open now. Nothing of it is applied. */
+const questionChanged = refuse("question_changed", "The question has changed. Please look again.");
+
 const noCase = refuse("no_case", "There is no such open case.");
 
 function fromTransition(result: ReturnType<typeof run>): Outcome {
@@ -129,6 +134,7 @@ async function answerCheck(world: World, command: Extract<EngineCommand, { type:
   if (!CHECKS[command.checkId].answers.some((option) => option.id === command.answer)) {
     return refuse("bad_answer", "This is not one of the answers to this check.");
   }
+  if (command.questionId !== null && command.questionId !== openQuestion(view)) return questionChanged;
   const slot = await focusSlot(world, view);
   const { checkId, answer, detail } = command;
   if (view.state === "PARTNER_FIX" && fixCheck(view.actingCause) === checkId) {
@@ -154,9 +160,39 @@ function realTimeSinceAsked(world: World, view: CaseView): number {
   return asked === undefined ? Infinity : (world.now - asked.simTime) / world.clock.speed;
 }
 
+/**
+ * A danger that someone saw, told in answer to a question that is no longer
+ * open. It counts all the same: someone else's "no" does not take it back.
+ */
+function lateDanger(world: World, seen: CaseView, answer: string): Outcome {
+  const triggers = HAZARD_ITEMS.find((each) => each.id === answer)?.triggers ?? [];
+  if (seen.hazardStatus === "active" && triggers.length === 0) return { ...done, caseId: seen.caseId };
+  // A closed case cannot take it. The report opens it again, or opens a new one.
+  const id = seen.state === "CLOSED" ? report(world, seen.affectedSlots, "partner", null) : seen.caseId;
+  const latest = (): CaseView => world.findCase(id) ?? seen;
+  if (triggers.length > 0) {
+    for (const trigger of triggers) {
+      const result = run(world, latest(), { type: "report_hazard", trigger, source: "partner_answer", slot: null });
+      if (!result.ok) return fromTransition(result);
+    }
+    return { ...done, caseId: id };
+  }
+  // "Yes" and "not sure" name no danger, so the log needs the question they answer.
+  if (latest().hazardStatus !== "asking") {
+    const asked = run(world, latest(), { type: "ask_hazard_question" });
+    if (!asked.ok) return fromTransition(asked);
+  }
+  const result = run(world, latest(), { type: "answer_hazard_question", answer: answer as HazardAnswer });
+  return result.ok ? { ...done, caseId: id } : fromTransition(result);
+}
+
 function answerHazard(world: World, command: Extract<EngineCommand, { type: "answer_hazard_question" }>): Outcome {
   const view = pickCase(world, command.caseId, (each) => each.hazardStatus === "asking");
   if (view === undefined) return noCase;
+  if (command.questionId !== null && command.questionId !== openDangerQuestion(view)) {
+    // Only "no" can clear a danger, so only "no" depends on the question it was given to.
+    return command.answer === "no" ? questionChanged : lateDanger(world, view, command.answer);
+  }
   if (view.hazardStatus !== "asking") return refuse("not_asked", "No hazard question is open.");
   // Only "no" clears a danger, so only "no" has to wait. Every other answer is the safe direction.
   if (command.answer === "no" && realTimeSinceAsked(world, view) < MIN_READING_MS) {

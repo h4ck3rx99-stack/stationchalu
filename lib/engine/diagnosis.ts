@@ -301,6 +301,26 @@ export function pendingCheck(view: CaseView): CheckId | null {
 }
 
 /**
+ * Names the check or fix step that is open now: the event that opened it. The
+ * same check asked again is another question, with another id.
+ */
+export function openQuestion(view: CaseView): number | null {
+  if (view.state === "PARTNER_FIX") {
+    return fixCheck(view.actingCause) === null ? null : (stateChanges(view).findLast((change) => change.to === "PARTNER_FIX")?.seq ?? null);
+  }
+  return pendingCheck(view) === null ? null : lastEvent(view, "check_requested");
+}
+
+/** Names the open danger question in the same way. */
+export function openDangerQuestion(view: CaseView): number | null {
+  return view.hazardStatus === "asking" ? lastEvent(view, "hazard_question_asked") : null;
+}
+
+function lastEvent(view: CaseView, type: "check_requested" | "hazard_question_asked"): number | null {
+  return view.timeline.findLast(({ event, accepted }) => accepted && event.type === type)?.event.seq ?? null;
+}
+
+/**
  * Like `ifAllowed`, for a check that the partner is already doing. The battery
  * or slot it needed is in use by now, so only danger or a lost supply stops it.
  */

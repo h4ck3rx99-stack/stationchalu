@@ -53,6 +53,9 @@ class Fields {
     }
     return value;
   }
+  optionalWhole(name: string, min: number, max: number): number | null {
+    return this.missing(name) ? null : this.whole(name, min, max);
+  }
   refuseTheRest(): void {
     const extra = Object.keys(this.body).filter((name) => !this.used.has(name));
     if (extra.length > 0) throw new BadInput(`Unknown field: ${extra.slice(0, 5).map((name) => name.slice(0, 40)).join(", ")}.`);
@@ -61,6 +64,7 @@ class Fields {
 
 const slot = (fields: Fields): SlotNumber => fields.oneOf("slot", SLOT_NUMBERS);
 const optionalSlot = (fields: Fields, name = "slot"): SlotNumber | null => fields.optionalOneOf(name, SLOT_NUMBERS);
+const questionId = (fields: Fields): number | null => fields.optionalWhole("questionId", 1, Number.MAX_SAFE_INTEGER);
 const caseId = (fields: Fields): string | null => fields.optionalText("caseId", MAX_ID_LENGTH);
 
 const READERS: Readonly<Record<ApiCommand["type"], (fields: Fields) => ApiCommand>> = {
@@ -76,12 +80,14 @@ const READERS: Readonly<Record<ApiCommand["type"], (fields: Fields) => ApiComman
       checkId,
       answer: f.oneOf("answer", CHECKS[checkId].answers.map((option) => option.id)),
       detail: f.optionalText("detail", MAX_TEXT_LENGTH),
+      questionId: questionId(f),
     };
   },
   answer_hazard_question: (f) => ({
     type: "answer_hazard_question",
     caseId: caseId(f),
     answer: f.oneOf<string>("answer", [...HAZARD_ANSWERS, ...HAZARD_ITEMS].map((each) => each.id)),
+    questionId: questionId(f),
   }),
   say_fixed: (f) => ({ type: "say_fixed", caseId: caseId(f) }),
   request_technician: (f) => ({ type: "request_technician", caseId: caseId(f) }),
