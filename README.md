@@ -44,4 +44,7 @@ This is a demo on simulated data. We know about these limits and accept them for
 | A "Yes" to a danger question that a technician has already signed off is only written in the case log. The partner sees the station's status, with no line that explains it. | A short note on the partner's screen |
 | An offline "No" to the danger question is not kept, so the question can run out and count as a danger | Keep the "No" with the time the server showed the question |
 | Taps in the first second after the danger list opens are ignored without a message. This stops a double tap from choosing an item. | Show that the list is not ready yet |
+| After "Needs a decision", operations has no button to record the decision. Staff call the partner, who can ask for a technician on the phone. | A decision button with a reason and a name |
+| A technician called that way may arrive for the wrong cause ("area power cut" or "station offline") and may not be able to fix a tripped supply | Let operations choose the skill that is needed |
+| At the neighbours question, "yes" or "there is power" always means the neighbours, even if the partner meant their own station. Some other typed answers are not understood, and the buttons are needed. | Better language understanding, checked before use |
 | The Hindi was checked by a model, not yet by a person | A review by partners |
