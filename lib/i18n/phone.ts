@@ -23,6 +23,9 @@ export const PHONE = {
   pleaseWaitWhy: { hi: "हम रीडिंग देख रहे हैं। अभी कुछ करने की ज़रूरत नहीं है।", en: "We are looking at the readings. There is nothing to do for now." },
   waitingPower: { hi: "लगता है इलाके में बिजली नहीं है।", en: "The area seems to have no power." },
   waitingPowerWhy: { hi: "बिजली लौटते ही जांच अपने आप शुरू होगी। कुछ छूने की ज़रूरत नहीं है।", en: "The check starts by itself when the power is back. There is nothing to touch." },
+  answerNow: { hi: "कृपया जवाब दीजिए", en: "Please answer" },
+  waitingStation: { hi: "स्टेशन के चालू होने का इंतज़ार है।", en: "Waiting for the station to come back on." },
+  waitingStationWhy: { hi: "इसमें कुछ मिनट लग सकते हैं। कुछ छूने की ज़रूरत नहीं है।", en: "It can take a few minutes. There is nothing to touch." },
   technicianComing: { hi: "टेक्नीशियन आ रहा है।", en: "A technician is on the way." },
   technicianHere: { hi: "टेक्नीशियन पहुंच गया है।", en: "The technician is here." },
   technicianNeeded: { hi: "टेक्नीशियन की ज़रूरत है।", en: "A technician is needed." },
@@ -54,7 +57,6 @@ export const PHONE = {
   moveAway: { hi: "सभी लोग स्टेशन से दूर जाएं", en: "Move everyone away from the station" },
   touchNothing: { hi: "किसी भी चीज़ को हाथ न लगाएं", en: "Do not touch anything" },
   call: { hi: "112 पर कॉल करें", en: "Call 112" },
-  technicianSent: { hi: "टेक्नीशियन आ रहा है", en: "A technician is coming" },
 } as const satisfies Record<string, Words>;
 
 /** Reports for one tap, for a partner who does not want to type. The last one is a danger, on purpose. */

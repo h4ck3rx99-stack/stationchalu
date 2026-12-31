@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FALLBACK_ACKNOWLEDGEMENTS, FALLBACK_GREETINGS, hazardQuestionSpeech } from "../core/safety/templates";
+import { FALLBACK_ACKNOWLEDGEMENTS, FALLBACK_GREETINGS, HAZARD_TECHNICIAN, HAZARD_TECHNICIAN_HERE, POWER_QUESTION, hazardMessage, hazardQuestionSpeech } from "../core/safety/templates";
 import { NOT_SURE_ANSWER, type CheckDefinition } from "../core/types";
 import type { AppState, CaseStateView } from "../lib/engine";
 import type { Command, Refused, Sent } from "../lib/client/store";
 import { INSTANT } from "../lib/client/taps";
-import { answerCheck, answerDanger, clockText, currentCase, momentKey, phoneScreen, type PhoneScreen } from "../lib/client/view";
+import { answerCheck, answerDanger, answerPower, clockText, currentCase, momentKey, phoneScreen, type PhoneScreen } from "../lib/client/view";
 import { PHONE, QUICK_REPORTS } from "../lib/i18n/phone";
 import { reasonWords, replyWords, type Lang, type Words } from "../lib/i18n/reasons";
 import { useNow } from "./hooks";
@@ -27,8 +27,11 @@ interface Props {
   readonly send: (command: Command) => Promise<Sent> | undefined;
 }
 
+/** What is shown as a question with a picture and big answers: an approved check, or the one about the power. */
+type Question = Pick<CheckDefinition, "picture" | "textHi" | "textEn" | "answers">;
+
 /** What the voice reads for a check: the hint, the instruction, then the answers. */
-function checkSpeech(check: CheckDefinition, view: CaseStateView, lang: Lang): string {
+function checkSpeech(check: Question, view: CaseStateView, lang: Lang): string {
   const text = lang === "hi" ? check.textHi : check.textEn;
   const answers = check.answers.map((each) => (lang === "hi" ? each.labelHi : each.labelEn)).join(", ");
   return [followUpWords(view)?.[lang], text, view.checkHint?.[lang], answers].filter(Boolean).join(" ");
@@ -62,8 +65,8 @@ function News({ refused, notice, lang }: { refused: Refused | null; notice: Word
   );
 }
 
-function Check({ check, view, lang, isFix, news, onAnswer }: {
-  check: CheckDefinition; view: CaseStateView; lang: Lang; isFix: boolean; news: ReactNode; onAnswer: (answer: string) => void;
+function Check({ check, view, lang, heading, news, onAnswer }: {
+  check: Question; view: CaseStateView; lang: Lang; heading: Words; news: ReactNode; onAnswer: (answer: string) => void;
 }) {
   const again = followUpWords(view);
   return (
@@ -73,7 +76,7 @@ function Check({ check, view, lang, isFix, news, onAnswer }: {
         {/* Drawn in our own files; the words beside it say the same. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={`/${check.picture}.svg`} alt="" width={112} height={84} className="h-auto w-22 shrink-0 lg:w-28 rounded-md border-2 border-steel-deep bg-white" />
-        {news ?? <p className="text-lg font-semibold leading-snug">{PHONE[isFix ? "fixNow" : "checkNow"][lang]}</p>}
+        {news ?? <p className="text-lg font-semibold leading-snug">{heading[lang]}</p>}
       </div>
       {again !== null && <p className="rounded-md bg-marigold-tint px-2.5 py-1.5 font-semibold leading-snug">{again[lang]}</p>}
       <h3 className="text-[22px] font-bold leading-snug">{lang === "hi" ? check.textHi : check.textEn}</h3>
@@ -179,18 +182,21 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
   const onSite = job?.status === "on_site";
   const called = onSite || job?.status === "en_route" || job?.status === "assigned";
   /** Only what is known of the technician: called, there, or not to be had. */
-  const technician: Words = onSite ? PHONE.technicianHere : called ? (isDangerScreen(screen) ? PHONE.technicianSent : PHONE.technicianComing)
+  const technician: Words = onSite ? PHONE.technicianHere : called ? PHONE.technicianComing
     : view?.noTechnicianFree ? PHONE.technicianNone : PHONE.technicianNeeded;
   const check = screen === "check" ? view?.currentCheck : screen === "fix" ? view?.partnerFix : null;
+  /** In a danger, one stored line for the screen and the voice. */
+  const dangerTechnician = onSite ? HAZARD_TECHNICIAN_HERE : HAZARD_TECHNICIAN;
+  const dangerMessage = hazardMessage(dangerTechnician);
   const isDanger = isDangerScreen(screen);
-  const canSayFixed = ["check", "fix", "please_wait", "waiting_power", "technician"].includes(screen);
+  const canSayFixed = ["check", "fix", "please_wait", "power_question", "waiting_power", "technician"].includes(screen);
 
   // The big refusal also stays long enough to be read.
   const readable = latest !== null && (!latest.past || now - latest.shownAt < READABLE_MS);
   const overlay = readable && latest.id !== readId && !isDanger ? latest : null;
   /** What can be tapped now, by meaning. Any change makes the phone wait a moment (lib/client/taps.ts). */
   const offer = [
-    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.round, view?.checksThisCase, overlay?.id, called,
+    caseId, screen, check?.id, view?.questionId, view?.hazard.questionId, view?.power?.question?.questionId, view?.round, view?.checksThisCase, overlay?.id, called,
   ].join(" ");
 
   const dismissed = refused !== null && refused.id === readId ? refused : null;
@@ -198,7 +204,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
 
   const message: { title: Words; why: Words } | null =
     screen === "please_wait" ? { title: PHONE.pleaseWait, why: PHONE.pleaseWaitWhy }
-      : screen === "waiting_power" ? { title: PHONE.waitingPower, why: PHONE.waitingPowerWhy }
+      : screen === "waiting_power" ? (view?.power?.waitingFor === "station" ? { title: PHONE.waitingStation, why: PHONE.waitingStationWhy } : { title: PHONE.waitingPower, why: PHONE.waitingPowerWhy })
         : screen === "closed" ? { title: PHONE.closed, why: PHONE.closedWhy }
           : screen !== "technician" ? null
             : !called && view?.noTechnicianFree ? { title: technician, why: PHONE.technicianNoneWhy }
@@ -206,8 +212,9 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
 
   const speech =
     screen === "hazard_question" ? hazardQuestionSpeech(lang)
-      : screen === "hazard" ? state.hazardTexts.message[lang]
+      : screen === "hazard" ? dangerMessage[lang]
         : overlay !== null ? `${PHONE[overlay.past ? "wasNotFixed" : "notFixed"][lang]}। ${reasonWords(overlay.reason)[lang]} ${PHONE.notFixedWhy[lang]}`
+          : screen === "power_question" && view ? checkSpeech(POWER_QUESTION, view, lang)
           : check && view ? checkSpeech(check, view, lang)
             : screen === "verifying" ? `${view?.checklist?.actions[0]?.text[lang] ?? PHONE.checking[lang]} ${PHONE.checkingWhy[lang]}`
               : message !== null ? `${message.title[lang]} ${message.why[lang]}`
@@ -229,7 +236,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
             clockOffset={clockOffset} notice={told?.refused ? notice : null} onAnswer={(answer) => void act(answerDanger(view, answer))} />
         ) : (
           <div data-scrolls="" className="relative min-h-0 flex-1 overflow-y-auto p-3" tabIndex={0} aria-live="polite" role="region" aria-label={PHONE.title[lang]}>
-            {screen === "hazard" && <HazardScreen texts={state.hazardTexts} lang={lang} technician={technician} />}
+            {screen === "hazard" && <HazardScreen emergencyNumber={state.hazardTexts.emergencyNumber} lang={lang} technician={dangerTechnician} message={dangerMessage} />}
             {screen === "home" && (
               <div className="flex flex-col gap-2.5">
                 <p className="text-lg text-ink-soft">{FALLBACK_GREETINGS[0][lang]}</p>
@@ -242,8 +249,12 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
               </div>
             )}
             {check && view && (
-              <Check check={check} view={view} lang={lang} isFix={screen === "fix"} news={news}
+              <Check check={check} view={view} lang={lang} heading={PHONE[screen === "fix" ? "fixNow" : "checkNow"]} news={news}
                 onAnswer={(answer) => act(answerCheck(view, check.id, answer))} />
+            )}
+            {screen === "power_question" && view !== null && (
+              <Check check={POWER_QUESTION} view={view} lang={lang} heading={PHONE.answerNow} news={news}
+                onAnswer={(answer) => act(answerPower(view, answer))} />
             )}
             {screen === "verifying" && view !== null && <Verifying view={view} lang={lang} news={news} />}
             {message !== null && (
@@ -267,7 +278,7 @@ export function PhonePanel({ state, view, refused: latest, clockOffset, offline,
           <div className="space-y-1.5 border-t-2 border-steel p-2">
             {canSayFixed && (
               <div className="grid auto-cols-fr grid-flow-col gap-1.5">
-                <Button kind={check ? "plain" : "act"} className="min-h-12 px-2 text-lg" onClick={() => act({ type: "say_fixed", caseId })}><CheckIcon />{PHONE.fixed[lang]}</Button>
+                <Button kind={check || screen === "power_question" ? "plain" : "act"} className="min-h-12 px-2 text-lg" onClick={() => act({ type: "say_fixed", caseId })}><CheckIcon />{PHONE.fixed[lang]}</Button>
                 {/* One who is on the way cannot be called again. */}
                 {!called && <Button className="min-h-12 px-1 text-base" onClick={() => act({ type: "request_technician", caseId }, PHONE.technicianAsked)}>{PHONE.callTechnician[lang]}</Button>}
               </div>
